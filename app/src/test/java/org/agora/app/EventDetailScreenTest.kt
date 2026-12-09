@@ -37,7 +37,6 @@ import org.agora.app.data.model.User
 import org.agora.app.ui.components.LocalPictureVersions
 import org.agora.app.ui.components.ProvideAppLocals
 import org.agora.app.ui.events.EventDetailScreen
-import org.agora.app.ui.events.EventDetailStyle
 import org.agora.app.ui.theme.AgoraTheme
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -53,10 +52,10 @@ import java.io.File
 import kotlin.math.roundToInt
 
 /**
- * The details of an event (EventDetailScreen) in every proposed layout, for a highlight with a picture, a plan and a
- * registration seen by its organiser, a Termin with a request to a member, and a weekend away that is booked out. With
- * -PscreenshotsOut=<dir> the drawings are saved there as pictures: the first screen, the whole page on a tall screen,
- * the other tabs and the tabs pinned under the top.
+ * The details of an event (EventDetailScreen) for a highlight with a picture, a plan and a registration seen by its
+ * organiser, a Termin with a request to a member, and a weekend away that is booked out. With -PscreenshotsOut=<dir>
+ * the drawings are saved there as pictures: the first screen, the whole page on a tall screen, the other tabs and the
+ * tabs pinned under the top.
  */
 @OptIn(DelicateCoilApi::class, ExperimentalRoborazziApi::class)
 @RunWith(RobolectricTestRunner::class)
@@ -71,7 +70,6 @@ class EventDetailScreenTest {
     private val json = Json { encodeDefaults = true }
     private var theme by mutableStateOf(ThemeMode.LIGHT)
     private var shown by mutableStateOf<Pair<AgoraEvent, User>?>(null)
-    private var style by mutableStateOf(EventDetailStyle.Overview)
     private var container: AppContainer? = null
 
     @Before
@@ -107,7 +105,7 @@ class EventDetailScreenTest {
                     // Nobody has a profile picture: initials, as for most members
                     CompositionLocalProvider(LocalPictureVersions provides emptyMap()) {
                         shown?.let { (open, viewer) ->
-                            key(open.id, viewer.userId) { EventDetailScreen(open.id, viewer, onBack = {}, onEdit = {}, style = style, onStyle = null) }
+                            key(open.id, viewer.userId) { EventDetailScreen(open.id, viewer, onBack = {}, onEdit = {}) }
                         }
                     }
                 }
@@ -130,16 +128,14 @@ class EventDetailScreenTest {
 
     private val samples = listOf(Triple("advent", ADVENT, LENA), Triple("band", BAND, MAX), Triple("ski", SKI, MAX))
 
-    /** Every layout with every sample in the light and the dark theme, as [prefix]-<layout>-<sample>[-dark]. */
-    private fun drawAll(prefix: String) = EventDetailStyle.entries.forEach { layout ->
-        samples.forEach { (name, event, user) ->
-            compose.runOnIdle { theme = ThemeMode.LIGHT; style = layout }
-            show(event, user)
-            draw("$prefix-${layout.letter}-$name")
-            compose.runOnIdle { theme = ThemeMode.DARK }
-            settle()
-            draw("$prefix-${layout.letter}-$name-dark")
-        }
+    /** Every sample in the light and the dark theme, as [prefix]-<sample>[-dark]. */
+    private fun drawAll(prefix: String) = samples.forEach { (name, event, user) ->
+        compose.runOnIdle { theme = ThemeMode.LIGHT }
+        show(event, user)
+        draw("$prefix-$name")
+        compose.runOnIdle { theme = ThemeMode.DARK }
+        settle()
+        draw("$prefix-$name-dark")
     }
 
     /** [name] in the light and then the dark theme. */
@@ -154,82 +150,90 @@ class EventDetailScreenTest {
     @Test
     fun drawsTheFirstScreen() = drawAll("event")
 
-    /** In every layout the description starts on the first screen; with -PscreenshotsOut where it starts is written down too. */
+    /** The description starts on the first screen; with -PscreenshotsOut where it starts is written down too. */
     @Test
     fun theDescriptionStartsOnTheFirstScreen() {
         val first = mapOf("advent" to "Zum dritten Advent", "band" to "Wir proben die Lieder", "ski" to "Drei Tage Schnee")
-        val tops = EventDetailStyle.entries.flatMap { layout ->
-            samples.map { (name, event, user) ->
-                compose.runOnIdle { style = layout }
-                show(event, user)
-                val node = compose.onAllNodesWithText(first.getValue(name), substring = true).onFirst().fetchSemanticsNode()
-                val top = node.boundsInRoot.top / node.layoutInfo.density.density
-                assertTrue("${layout.letter} $name: the description starts at ${top.roundToInt()}dp", top < 914 - 40)
-                "${layout.letter} $name ${top.roundToInt()}"
-            }
+        val tops = samples.map { (name, event, user) ->
+            show(event, user)
+            val node = compose.onAllNodesWithText(first.getValue(name), substring = true).onFirst().fetchSemanticsNode()
+            val top = node.boundsInRoot.top / node.layoutInfo.density.density
+            assertTrue("$name: the description starts at ${top.roundToInt()}dp", top < 914 - 40)
+            "$name ${top.roundToInt()}"
         }
         if (out.isNotBlank()) File(out, "description-top.txt").writeText(tops.joinToString("\n"))
     }
 
-    /** Max is asked for "Ton & Licht": every layout lets him say yes right from the head of the page. */
+    /** Max is asked for "Ton & Licht" and says yes right from the head of the page. */
     @Test
-    fun everyLayoutLetsTheViewerAnswerARequest() {
+    fun theViewerAnswersARequestFromTheHead() {
         server.on("POST", "/api/events/duties/b1/respond") { 200 to "{}" }
-        EventDetailStyle.entries.forEachIndexed { i, layout ->
-            compose.runOnIdle { style = layout }
-            show(BAND, MAX)
-            compose.onAllNodesWithText("Zusagen").onFirst().performClick()
-            settle(3)
-            val answers = server.calls("POST", "/api/events/duties/b1/respond")
-            assertEquals("${layout.letter}: one answer more", i + 1, answers.size)
-            assertEquals("accept", answers.last().json()["action"].toString().trim('"'))
-        }
+        show(BAND, MAX)
+        compose.onAllNodesWithText("Zusagen").onFirst().performClick()
+        settle(3)
+        val answers = server.calls("POST", "/api/events/duties/b1/respond")
+        assertEquals(1, answers.size)
+        assertEquals("accept", answers.last().json()["action"].toString().trim('"'))
     }
 
-    /** The other tabs: the plan and the people of the Adventsfeier, the people of the Skifreizeit, H's timeline. */
+    /** The bar at the foot: Lena, signed up, signs off; Max joins the waiting list of the booked-out Skifreizeit. */
+    @Test
+    fun theBarAtTheFootSignsUpAndOff() {
+        server.on("POST", "/api/events/${ADVENT.id}/register") { 200 to "{}" }
+        server.on("POST", "/api/events/${SKI.id}/register") { 200 to "{}" }
+        show(ADVENT, LENA)
+        compose.onNodeWithText("Du bist dabei").assertExists()
+        compose.onNodeWithText("Abmelden").performClick()
+        settle(3)
+        assertEquals(listOf("cancel"), server.calls("POST", "/api/events/${ADVENT.id}/register").map { it.json()["action"].toString().trim('"') })
+        show(SKI, MAX)
+        compose.onNodeWithText("Ausgebucht").assertExists()
+        compose.onNodeWithText("Warteliste").performClick()
+        settle(3)
+        assertEquals(listOf("register"), server.calls("POST", "/api/events/${SKI.id}/register").map { it.json()["action"].toString().trim('"') })
+    }
+
+    /** The other tabs, straight on the page: the plan and the people of the Adventsfeier, the people of the Skifreizeit. */
     @Test
     fun drawsTheTabs() {
-        compose.runOnIdle { style = EventDetailStyle.Overview }
         show(ADVENT, LENA)
         compose.onAllNodesWithText("Ablauf").onFirst().performClick()
-        drawBoth("event-E-advent-plan")
+        settle(2)
+        compose.onNodeWithText("Dienstplan & Ablauf").assertExists()
+        // The tasks without a time under their own heading, after the order of service
+        compose.onNodeWithText("Während des Events", ignoreCase = true).assertExists()
+        drawBoth("event-advent-plan")
         compose.onAllNodesWithText("Teilnehmer").onFirst().performClick()
-        drawBoth("event-E-advent-people")
+        drawBoth("event-advent-people")
         show(SKI, MAX)
         compose.onAllNodesWithText("Teilnehmer").onFirst().performClick()
-        drawBoth("event-E-ski-people")
-        compose.runOnIdle { style = EventDetailStyle.Compact }
-        show(ADVENT, LENA)
-        compose.onAllNodesWithText("Ablauf").onFirst().performClick()
-        drawBoth("event-H-advent-plan")
+        drawBoth("event-ski-people")
     }
 
     /** Scrolled past the tabs they stay pinned under the top; a tab chosen there opens from its start, the tabs staying where they are. */
     @Test
     fun pinnedTabsFollowTheScroll() {
-        compose.runOnIdle { style = EventDetailStyle.Overview }
         show(ADVENT, LENA)
         compose.onNodeWithTag("pinned-tabs").assertDoesNotExist()
         openPinned("Teilnehmer")
         compose.onNodeWithTag("pinned-tabs").assertExists()
         compose.onNodeWithText("41 von 60 Plätzen belegt", substring = true).assertExists()
-        drawBoth("event-E-advent-pinned")
+        drawBoth("event-advent-pinned")
     }
 
-    /** The plan (as the card in E, as the timeline in H) and the people, each whole under the pinned tabs. */
+    /** The plans of the Adventsfeier (order and tasks) and the Bandprobe (tasks only, one asked of Max) and the people, each whole under the pinned tabs. */
     @Test
     @Config(qualifiers = "de-w411dp-h2600dp-xhdpi")
     fun drawsTheWholeTabs() {
-        listOf(EventDetailStyle.Overview, EventDetailStyle.Compact).forEach { layout ->
-            compose.runOnIdle { style = layout }
-            show(ADVENT, LENA)
-            openPinned("Ablauf")
-            drawBoth("event-whole-${layout.letter}-advent-plan")
-        }
-        compose.runOnIdle { style = EventDetailStyle.Overview }
+        show(ADVENT, LENA)
+        openPinned("Ablauf")
+        drawBoth("event-whole-advent-plan")
+        show(BAND, MAX)
+        openPinned("Ablauf")
+        drawBoth("event-whole-band-plan")
         show(SKI, MAX)
         openPinned("Teilnehmer")
-        drawBoth("event-whole-E-ski-people")
+        drawBoth("event-whole-ski-people")
     }
 
     /** Scrolls the page past its tabs and chooses [tab] in the pinned ones. */
@@ -244,13 +248,12 @@ class EventDetailScreenTest {
     @Test
     @Config(qualifiers = "de-w840dp-h1200dp-xhdpi")
     fun drawsATablet() {
-        compose.runOnIdle { style = EventDetailStyle.Overview }
         show(ADVENT, LENA)
-        draw("event-tablet-E-advent")
+        drawBoth("event-tablet-advent")
         compose.onAllNodes(hasScrollToIndexAction()).onFirst().performScrollToIndex(3)
         settle(2)
         compose.onNodeWithTag("pinned-tabs").assertExists()
-        draw("event-tablet-E-advent-pinned")
+        drawBoth("event-tablet-advent-pinned")
     }
 
     /** The whole page at once: a screen tall enough for all of it. */

@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Die Details eines Events: die vorgeschlagenen Ansichten E-H zur Auswahl -->
+<!-- Die Details eines Events: Kopf, runde Aktionen, die Reiter Infos, Ablauf und Teilnehmer, die Anmeldeleiste -->
 <resources>
-    <string name="event_detail_style">Ansicht</string>
     <string name="event_detail_tomorrow">Morgen</string>
     <plurals name="event_detail_in_days">
         <item quantity="one">In %d Tag</item>
@@ -20,8 +19,6 @@
     <string name="event_detail_calendar">Kalender</string>
     <string name="event_detail_route">Route</string>
     <string name="event_detail_share">Teilen</string>
-    <string name="event_detail_when">Wann</string>
-    <string name="event_detail_where">Wo</string>
     <string name="event_detail_organiser">Veranstalter</string>
     <string name="event_detail_for">Für</string>
     <plurals name="event_detail_places_free">
@@ -35,13 +32,9 @@
     <string name="event_detail_from">ab %1$s Uhr</string>
     <string name="event_detail_asked_by">%1$s fragt dich für „%2$s“</string>
     <string name="event_detail_asked">Du wurdest für „%1$s“ angefragt</string>
-    <string name="event_detail_start">Beginn</string>
-    <string name="event_detail_end">Ende</string>
     <string name="event_detail_during">Während des Events</string>
     <string name="event_detail_no_description">Noch keine Beschreibung.</string>
     <string name="event_detail_tab_info">Infos</string>
     <string name="event_detail_tab_plan">Ablauf</string>
     <string name="event_detail_tab_people">Teilnehmer</string>
-    <string name="event_detail_organised_by">Veranstaltet von</string>
-    <string name="event_detail_whole_event">Das ganze Event</string>
 </resources>

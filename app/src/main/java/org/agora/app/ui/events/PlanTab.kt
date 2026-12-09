@@ -1,6 +1,5 @@
 package org.agora.app.ui.events
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -24,20 +23,17 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Article
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Check
-import androidx.compose.material.icons.outlined.ExpandLess
-import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Group
+import androidx.compose.material.icons.outlined.Handyman
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -49,6 +45,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontStyle
@@ -61,19 +58,14 @@ import androidx.compose.ui.unit.sp
 import org.agora.app.R
 import org.agora.app.data.PlanSong
 import org.agora.app.data.ProgramItem
-import org.agora.app.data.program
-import org.agora.app.data.planSongs
 import org.agora.app.data.model.AgoraEvent
 import org.agora.app.data.model.Duty
 import org.agora.app.data.model.User
-import org.agora.app.ui.components.AgoraCard
 import org.agora.app.ui.components.CapsLabel
 import org.agora.app.ui.components.IconTile
-import org.agora.app.ui.components.LocalContainer
 import org.agora.app.ui.components.PrimaryButton
 import org.agora.app.ui.components.SecondaryButton
 import org.agora.app.ui.components.UserAvatar
-import org.agora.app.ui.components.rememberActionRunner
 import org.agora.app.ui.theme.Agora
 
 // --- One plan per event (web v3.1): duty roster and order of service merged. Entries in the order get their time
@@ -116,29 +108,19 @@ internal fun planFilled(duties: List<Duty>) = duties.count { it.status == "confi
 internal fun planRoleNames(event: AgoraEvent): List<String> = event.duties.map { it.roleName.trim() }.filter { it.isNotBlank() }.distinct()
 
 /**
- * The plan card of the event detail, drawn like the web's (renderDutyPlan): head with "x von y besetzt · 10:00 – 10:24",
- * then the order of service as a timeline (a line through blue times with a ring at every item, place number +
- * minutes without a time) and the tasks without a time in their own calm box below. Editors tap a row to open its
- * entry; "+ Eintrag hinzufügen" adds a task or a song. [inTab]: in a tab of its own, always open and without the arrow
- * to fold it.
+ * The Ablauf tab of an event, straight on the page and drawn like the web's plan (renderDutyPlan): its head with
+ * "x von y besetzt · 10:00 – 10:24" and the bar, then the order of service as a timeline (a line through blue times
+ * with a ring at every item, place number + minutes without a time) and the tasks without a time under their own
+ * heading. Editors tap a row to open its entry; "+ Eintrag hinzufügen" adds a task or a song. The order of service is
+ * the one the page loads ([EventFacts.program]).
  */
 @Composable
-fun PlanCard(event: AgoraEvent, user: User, inTab: Boolean = false) {
-    val container = LocalContainer.current
-    val runner = rememberActionRunner()
-    var items by remember(event.id) { mutableStateOf<List<ProgramItem>>(emptyList()) }
-    var songs by remember { mutableStateOf<List<PlanSong>>(emptyList()) }
-    var expanded by rememberSaveable(event.id) { mutableStateOf(false) }
+internal fun PlanTab(facts: EventFacts, actions: EventActions, user: User, modifier: Modifier = Modifier) {
+    val event = facts.event
+    val items = facts.program
+    val songs = facts.songs
     var entry by remember { mutableStateOf<PlanEntryTarget?>(null) }
-    var reload by remember { mutableStateOf(0) }
     val missingSong = stringResource(R.string.plan_song_missing_item)
-
-    // The order comes on its own; live updates of the event (duties) also bring a fresh order
-    LaunchedEffect(event.id, event.duties, reload) {
-        val program = runCatching { container.repo.program(event.id) }.getOrNull() ?: return@LaunchedEffect
-        items = program.items
-        if (program.items.any { it.songId.isNotBlank() } && songs.isEmpty()) songs = runCatching { container.repo.planSongs() }.getOrDefault(emptyList())
-    }
 
     val duties = event.duties
     val roles = planRoleNames(event)
@@ -158,87 +140,73 @@ fun PlanCard(event: AgoraEvent, user: User, inTab: Boolean = false) {
     } else if (duties.isEmpty()) stringResource(R.string.duty_none_yet)
     else filledText + " · " + (if (roles.size == 1) stringResource(R.string.duty_tasks_one) else stringResource(R.string.duty_tasks_many, roles.size))
 
-    AgoraCard {
-        Row(
-            Modifier.clip(RoundedCornerShape(12.dp)).then(if (inTab) Modifier else Modifier.clickable { expanded = !expanded }),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
+    Column(modifier) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
             IconTile(Icons.AutoMirrored.Outlined.Article, Agora.colors.duty, size = 38.dp)
             Column(Modifier.weight(1f).padding(start = 12.dp)) {
                 Text(stringResource(if (items.isNotEmpty()) R.string.plan_title_both else R.string.duty_plan),
                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold), color = Agora.colors.heading)
                 Text(meta, style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp), color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            if (!inTab) Icon(if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         if (duties.isNotEmpty()) PlanProgress(filled.toFloat() / duties.size, filled == duties.size, Modifier.padding(top = 12.dp))
-        AnimatedVisibility(expanded || inTab) {
-            Column(Modifier.padding(top = 6.dp)) {
-                val grouped = duties.groupBy { it.roleName.trim() }.filterKeys { it.isNotBlank() }
-                val used = mutableSetOf<String>()
-                val answer: (List<Duty>) -> Duty? = { list -> list.firstOrNull { it.status == "requested" && it.requestedUser == user.userId } }
-                val itemRows = items.mapIndexed { i, item ->
-                    val role = planItemTask(item, roles, songs, missingSong)
-                    if (role != null) used += role
-                    i to (item to role)
-                }
-                val tasks = grouped.filterKeys { it !in used }
-                if (itemRows.isEmpty() && tasks.isEmpty()) Text(
-                    stringResource(if (event.canEdit) R.string.plan_empty_manager else R.string.duty_empty_member),
-                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 10.dp, bottom = 4.dp)
-                )
-                val both = itemRows.isNotEmpty() && tasks.isNotEmpty()
-                // "ABLAUF" only when the tasks box follows; the timeline then starts right under its clock
-                if (both) Row(Modifier.padding(bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Outlined.Schedule, null, Modifier.size(15.dp), tint = planSky())
-                    CapsLabel(stringResource(R.string.plan_group_program), Modifier.padding(start = 8.dp), color = planSky())
-                }
-                itemRows.forEachIndexed { index, (i, pair) ->
-                    val (item, role) = pair
-                    val song = songs.firstOrNull { it.id == item.songId }
-                    val key = item.songKey.ifBlank { song?.key.orEmpty() }
-                    val minutes = item.minutes ?: 0
-                    PlanRow(
-                        time = if (minutes > 0 && times[i].isNotBlank()) times[i] else "${i + 1}.",
-                        minutes = minutes.takeIf { it > 0 },
-                        timeline = TimelineEnds(fromTop = both || index > 0, toBottom = index < itemRows.lastIndex),
-                        title = planItemTitle(item, songs, missingSong),
-                        songKey = key.takeIf { item.songId.isNotBlank() && it.isNotBlank() },
-                        people = role?.let { grouped[it] },
-                        textWho = item.who.takeIf { role == null && it.isNotBlank() && !planSameName(it, planItemTitle(item, songs, missingSong)) },
-                        note = item.note,
-                        request = role?.let { answer(grouped[it].orEmpty()) },
-                        user = user,
-                        busy = runner.busy,
-                        onRespond = { duty, accept -> runner.run { container.repo.respondToDuty(duty.id, accept); container.store.refreshAll() } },
-                        onOpen = if (event.canEdit) ({ entry = PlanEntryTarget(itemId = item.id, role = role) }) else null
-                    )
-                }
-                // Tasks without a time: their own borderless box (no heading - the box sets them apart)
-                if (tasks.isNotEmpty()) Column(
-                    if (both) Modifier.padding(top = 10.dp).fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Agora.colors.surfaceAlt)
-                        .padding(horizontal = 10.dp, vertical = 2.dp)
-                    else Modifier
-                ) {
-                    tasks.entries.forEachIndexed { index, (role, roleDuties) ->
-                        if (index > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                        PlanRow(
-                            time = null, minutes = null, timeline = null, title = role, songKey = null,
-                            people = roleDuties, textWho = null,
-                            note = roleDuties.firstOrNull { it.notes.isNotBlank() }?.notes.orEmpty(),
-                            request = answer(roleDuties),
-                            user = user,
-                            busy = runner.busy,
-                            onRespond = { duty, accept -> runner.run { container.repo.respondToDuty(duty.id, accept); container.store.refreshAll() } },
-                            onOpen = if (event.canEdit) ({ entry = PlanEntryTarget(itemId = null, role = role) }) else null
-                        )
-                    }
-                }
-                if (event.canEdit) PlanAddButton(
-                    onClick = { entry = PlanEntryTarget(itemId = null, role = null, new = true) },
-                    modifier = Modifier.padding(top = 6.dp)
+        Column(Modifier.padding(top = 10.dp)) {
+            val grouped = duties.groupBy { it.roleName.trim() }.filterKeys { it.isNotBlank() }
+            val used = mutableSetOf<String>()
+            val answer: (List<Duty>) -> Duty? = { list -> list.firstOrNull { it.status == "requested" && it.requestedUser == user.userId } }
+            val itemRows = items.mapIndexed { i, item ->
+                val role = planItemTask(item, roles, songs, missingSong)
+                if (role != null) used += role
+                i to (item to role)
+            }
+            val tasks = grouped.filterKeys { it !in used }
+            if (itemRows.isEmpty() && tasks.isEmpty()) Text(
+                stringResource(if (event.canEdit) R.string.plan_empty_manager else R.string.duty_empty_member),
+                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp, bottom = 4.dp)
+            )
+            val both = itemRows.isNotEmpty() && tasks.isNotEmpty()
+            // "ABLAUF" only when the tasks follow; the timeline then starts right under its clock
+            if (both) PlanHeading(Icons.Outlined.Schedule, stringResource(R.string.plan_group_program), planSky(), Modifier.padding(bottom = 4.dp))
+            itemRows.forEachIndexed { index, (i, pair) ->
+                val (item, role) = pair
+                val song = songs.firstOrNull { it.id == item.songId }
+                val key = item.songKey.ifBlank { song?.key.orEmpty() }
+                val minutes = item.minutes ?: 0
+                PlanRow(
+                    time = if (minutes > 0 && times[i].isNotBlank()) times[i] else "${i + 1}.",
+                    minutes = minutes.takeIf { it > 0 },
+                    timeline = TimelineEnds(fromTop = both || index > 0, toBottom = index < itemRows.lastIndex),
+                    title = planItemTitle(item, songs, missingSong),
+                    songKey = key.takeIf { item.songId.isNotBlank() && it.isNotBlank() },
+                    people = role?.let { grouped[it] },
+                    textWho = item.who.takeIf { role == null && it.isNotBlank() && !planSameName(it, planItemTitle(item, songs, missingSong)) },
+                    note = item.note,
+                    request = role?.let { answer(grouped[it].orEmpty()) },
+                    user = user,
+                    busy = actions.busy,
+                    onRespond = actions.respond,
+                    onOpen = if (event.canEdit) ({ entry = PlanEntryTarget(itemId = item.id, role = role) }) else null
                 )
             }
+            // Tasks without a time: on the page like the order, under "Während des Events" once the order stands above them
+            if (both) PlanHeading(Icons.Outlined.Handyman, stringResource(R.string.event_detail_during), Agora.colors.duty, Modifier.padding(top = 18.dp, bottom = 2.dp))
+            tasks.entries.forEachIndexed { index, (role, roleDuties) ->
+                if (index > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                PlanRow(
+                    time = null, minutes = null, timeline = null, title = role, songKey = null,
+                    people = roleDuties, textWho = null,
+                    note = roleDuties.firstOrNull { it.notes.isNotBlank() }?.notes.orEmpty(),
+                    request = answer(roleDuties),
+                    user = user,
+                    busy = actions.busy,
+                    onRespond = actions.respond,
+                    onOpen = if (event.canEdit) ({ entry = PlanEntryTarget(itemId = null, role = role) }) else null
+                )
+            }
+            if (event.canEdit) PlanAddButton(
+                onClick = { entry = PlanEntryTarget(itemId = null, role = null, new = true) },
+                modifier = Modifier.padding(top = 10.dp)
+            )
         }
     }
 
@@ -248,9 +216,18 @@ fun PlanCard(event: AgoraEvent, user: User, inTab: Boolean = false) {
             user = user,
             items = items,
             target = target,
-            onItemsChanged = { items = it },
-            onDismiss = { entry = null; reload++ }
+            onItemsChanged = facts.setProgram,
+            onDismiss = { entry = null; facts.reloadPlan() }
         )
+    }
+}
+
+/** A part of the plan: its small sign and its name in capitals, in the part's colour ("ABLAUF", "WÄHREND DES EVENTS"). */
+@Composable
+private fun PlanHeading(icon: ImageVector, text: String, color: Color, modifier: Modifier = Modifier) {
+    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+        Icon(icon, null, Modifier.size(15.dp), tint = color)
+        CapsLabel(text, Modifier.padding(start = 8.dp), color = color)
     }
 }
 
@@ -312,7 +289,7 @@ private fun PlanRow(
     val secondary = MaterialTheme.colorScheme.onSurfaceVariant
     Row(
         Modifier.fillMaxWidth()
-            .then(if (timeline != null) Modifier.timeline(timeline, planSky(), MaterialTheme.colorScheme.surface) else Modifier)
+            .then(if (timeline != null) Modifier.timeline(timeline, planSky(), MaterialTheme.colorScheme.background) else Modifier)
             .clip(RoundedCornerShape(10.dp))
             .then(if (onOpen != null) Modifier.clickable(onClick = onOpen) else Modifier)
             .padding(vertical = 8.dp),

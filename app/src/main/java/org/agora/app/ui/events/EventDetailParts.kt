@@ -4,7 +4,6 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.CalendarContract
-import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -12,11 +11,9 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -26,12 +23,10 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.Notes
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
@@ -39,7 +34,6 @@ import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Directions
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.EventAvailable
-import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Group
 import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.outlined.Handyman
@@ -69,13 +63,11 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalResources
@@ -83,7 +75,6 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
@@ -98,7 +89,6 @@ import org.agora.app.data.model.Group
 import org.agora.app.data.model.User
 import org.agora.app.data.planSongs
 import org.agora.app.data.program
-import org.agora.app.ui.components.AgoraCard
 import org.agora.app.ui.components.AgoraMarkdown
 import org.agora.app.ui.components.ButtonLabel
 import org.agora.app.ui.components.CapsLabel
@@ -126,15 +116,9 @@ import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
 import java.util.Locale
 
-/**
- * The proposed layouts of an event's details, compared on the page itself until one is chosen. All have the round
- * actions and the tabs Infos, Ablauf and Teilnehmer: E "Übersicht", F "Erst lesen", G "Anmeldung unten", H "Kompakt".
- */
-enum class EventDetailStyle(val letter: String) { Overview("E"), ReadFirst("F"), SignUpBar("G"), Compact("H") }
-
 internal val ONLINE_HINTS = listOf("online", "zoom", "teams", "meet.google", "http://", "https://", "discord", "jitsi")
 
-/** What every layout shows of an event, worked out once: the when and where, its kind, and what it means for the viewer. */
+/** What the page shows of an event, worked out once: the when and where, its kind, and what it means for the viewer. */
 internal class EventFacts(
     val event: AgoraEvent,
     /** "Großevent", "Event", "Termin" */
@@ -153,22 +137,19 @@ internal class EventFacts(
     val dayShort: String,
     /** "15:00 – 19:00 Uhr", "Fr. 18:00 – So. 14:00 Uhr", "Ganztägig" */
     val time: String,
-    /** Start and end as the timeline names them: "15:00" / "19:00", "Fr. 18:00" / "So. 14:00" */
-    val startLabel: String,
-    val endLabel: String,
     val location: String,
     val canRoute: Boolean,
     val organiser: String,
     /** "Band", "Jugend und Technik"; null: for every member */
     val groups: String?,
-    /** "Termin für die Gruppe „Band“"; null: for every member */
-    val audience: String?,
     val myDuty: Duty?,
     /** When the viewer's task starts in the order of service ("15:00"), if it has a place there */
     val myDutyTime: String?,
     val myRequest: Duty?,
     val program: List<ProgramItem>,
     val songs: List<PlanSong>,
+    /** Takes the order of service an entry of the plan has just saved */
+    val setProgram: (List<ProgramItem>) -> Unit,
     /** Loads the order of service afresh (after an entry of the plan was changed) */
     val reloadPlan: () -> Unit
 ) {
@@ -209,7 +190,7 @@ internal fun rememberEventFacts(event: AgoraEvent, user: User, groups: List<Grou
     val suffix = stringResource(R.string.time_suffix)
     val time = when {
         event.startTime.isBlank() -> stringResource(R.string.all_day)
-        multi -> "${weekday(start!!, locale)} ${event.startTime} – ${weekday(end!!, locale)} ${event.endTime} $suffix"
+        multi -> "${weekday(start, locale)} ${event.startTime} – ${weekday(end, locale)} ${event.endTime} $suffix"
         else -> "${Dates.timeRange(event.startTime, event.endTime)} $suffix"
     }.replace("  ", " ").trim()
     val missingSong = stringResource(R.string.plan_song_missing_item)
@@ -221,18 +202,6 @@ internal fun rememberEventFacts(event: AgoraEvent, user: User, groups: List<Grou
     }
     val groupNames = event.targetGroupNames(groups)
     val and = stringResource(R.string.detail_groups_and)
-    val quoted = groupNames.map { "„$it“" }
-    val audience = quoted.takeIf { it.isNotEmpty() }?.let { names ->
-        stringResource(
-            when {
-                event.isTermin && names.size == 1 -> R.string.detail_groups_termin_one
-                event.isTermin -> R.string.detail_groups_termin_many
-                names.size == 1 -> R.string.detail_groups_event_one
-                else -> R.string.detail_groups_event_many
-            },
-            if (names.size > 1) names.dropLast(1).joinToString(", ") + " $and " + names.last() else names.first()
-        )
-    }
     return EventFacts(
         event = event,
         kind = stringResource(when {
@@ -248,7 +217,7 @@ internal fun rememberEventFacts(event: AgoraEvent, user: User, groups: List<Grou
         relative = relative,
         day = when {
             start == null -> event.date
-            multi -> spanWithWeekdays(start, end!!, locale)
+            multi -> spanWithWeekdays(start, end, locale)
             else -> Dates.long(start, locale)
         },
         dayShort = when {
@@ -257,20 +226,18 @@ internal fun rememberEventFacts(event: AgoraEvent, user: User, groups: List<Grou
             else -> start.format(DateTimeFormatter.ofPattern(if (locale.language == "de") "EEE, d. MMM" else "EEE, MMM d", locale))
         },
         time = time,
-        startLabel = if (multi) "${weekday(start!!, locale)} ${event.startTime}".trim() else event.startTime,
-        endLabel = if (multi) "${weekday(end!!, locale)} ${event.endTime}".trim() else event.endTime,
         location = event.location.trim(),
         canRoute = event.location.isNotBlank() && ONLINE_HINTS.none { event.location.lowercase().contains(it) },
         organiser = event.createdByName.trim(),
         groups = groupNames.takeIf { it.isNotEmpty() }?.let { names ->
             if (names.size > 1) names.dropLast(1).joinToString(", ") + " $and " + names.last() else names.first()
         },
-        audience = audience,
         myDuty = myDuty,
         myDutyTime = myDutyTime,
         myRequest = event.myOpenRequest(user),
         program = program,
         songs = songs,
+        setProgram = { program = it },
         reloadPlan = { planVersion++ }
     )
 }
@@ -365,7 +332,7 @@ internal fun openRoute(context: Context, location: String) {
     runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/maps/search/?api=1&query=" + Uri.encode(location)))) }
 }
 
-// ---------- shared pieces of the layouts ----------
+// ---------- pieces of the page ----------
 
 /** The picture of the event, or the glass spheres in the colour of its kind where it has none. */
 @Composable
@@ -430,28 +397,14 @@ internal fun RowScope.RoundAction(icon: ImageVector, label: String, tint: Color,
     }
 }
 
-/**
- * The event's details as rows in one card: who organises it and for whom; with [all] also when and where (the place
- * opens the directions) and the registration's terms. Nothing when there is nothing to show.
- */
+/** Who organises the event and for whom, as rows in one card; nothing when neither is known. */
 @Composable
-internal fun EventFactsGroup(facts: EventFacts, actions: EventActions, modifier: Modifier = Modifier, all: Boolean = true) {
-    val event = facts.event
+internal fun EventFactsGroup(facts: EventFacts, modifier: Modifier = Modifier) {
     val rows = buildList<@Composable () -> Unit> {
-        if (all) add { InfoTile(Icons.Outlined.CalendarMonth, Color(0xFF8B5CF6), stringResource(R.string.event_detail_when), "${facts.day}\n${facts.time}", grouped = true) }
-        if (all && facts.location.isNotBlank()) add {
-            InfoTile(Icons.Outlined.Place, Agora.colors.success, stringResource(R.string.event_detail_where), facts.location, onClick = actions.route, grouped = true) {
-                if (actions.route != null) Icon(Icons.Outlined.Directions, stringResource(R.string.event_detail_route), Modifier.padding(start = 10.dp).size(22.dp),
-                    tint = Agora.colors.success)
-            }
-        }
         if (facts.organiser.isNotBlank()) add {
             InfoTile(Icons.Outlined.Person, Agora.colors.warning, stringResource(R.string.event_detail_organiser), facts.organiser, grouped = true)
         }
         if (facts.groups != null) add { InfoTile(Icons.Outlined.Group, highlightIndigo(), stringResource(R.string.event_detail_for), facts.groups, grouped = true) }
-        if (all && event.requiresRegistration) add {
-            InfoTile(Icons.Outlined.Groups, MaterialTheme.colorScheme.primary, stringResource(R.string.registration), registrationMeta(event), grouped = true)
-        }
     }
     if (rows.isEmpty()) return
     InfoGroup(modifier) {
@@ -460,38 +413,6 @@ internal fun EventFactsGroup(facts: EventFacts, actions: EventActions, modifier:
             row()
         }
     }
-}
-
-/** The description in Markdown like the web; long texts are clipped until "Mehr anzeigen". [framed]: in its own card. */
-@Composable
-internal fun EventDescription(event: AgoraEvent, modifier: Modifier = Modifier, framed: Boolean = true, collapsedMax: Dp = 106.dp) {
-    var expanded by rememberSaveable(event.id) { mutableStateOf(false) }
-    val body: @Composable () -> Unit = {
-        var fullHeight by remember(event.description) { mutableIntStateOf(0) }
-        val overflows = fullHeight > with(LocalDensity.current) { collapsedMax.roundToPx() }
-        val fade = if (framed) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.background
-        Box(Modifier.animateContentSize().then(if (expanded) Modifier else Modifier.heightIn(max = collapsedMax).clipToBounds())) {
-            // Measured without the height limit so we know whether "show more" is needed; placed from the top
-            AgoraMarkdown(event.description, Modifier.layout { measurable, constraints ->
-                val placeable = measurable.measure(constraints.copy(maxHeight = Constraints.Infinity))
-                fullHeight = placeable.height
-                layout(placeable.width, minOf(placeable.height, constraints.maxHeight)) { placeable.place(0, 0) }
-            })
-            if (!expanded && overflows) Box(Modifier.matchParentSize().background(Brush.verticalGradient(0.62f to Color.Transparent, 1f to fade)))
-        }
-        if (!expanded && overflows) Row(Modifier.padding(top = 10.dp).clip(RoundedCornerShape(8.dp)).clickable { expanded = true }, verticalAlignment = Alignment.CenterVertically) {
-            Text(stringResource(R.string.show_more), color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
-            Icon(Icons.Outlined.ExpandMore, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
-        }
-    }
-    if (framed) AgoraCard(modifier, elevation = 0.dp) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.AutoMirrored.Outlined.Notes, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-            CapsLabel(stringResource(if (event.isTermin) R.string.about_termin else R.string.about_event), Modifier.padding(start = 10.dp))
-        }
-        Spacer(Modifier.height(12.dp))
-        body()
-    } else Column(modifier) { body() }
 }
 
 /** Places taken and what is still free or needed: "41 von 60 Plätzen belegt · 19 frei · Mindestzahl 20 erreicht" ([free]: with "19 frei"). */
@@ -628,7 +549,7 @@ internal fun rememberAttendees(event: AgoraEvent): Pair<Attendees?, () -> Unit> 
     return attendees to { reload++ }
 }
 
-/** The Teilnehmer tab: the places taken and still free, everyone signed up, the waiting list; editors can remove people. */
+/** The Teilnehmer tab, straight on the page: the places taken and still free, everyone signed up, the waiting list; editors can remove people. */
 @Composable
 internal fun AttendeesTab(event: AgoraEvent, modifier: Modifier = Modifier) {
     val (attendees, reload) = rememberAttendees(event)
@@ -644,19 +565,15 @@ internal fun AttendeesTab(event: AgoraEvent, modifier: Modifier = Modifier) {
             registered.isEmpty() && waitlist.isEmpty() -> Text(stringResource(R.string.reg_attendees_empty), style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
             else -> {
-                if (registered.isNotEmpty()) PeopleCard { registered.forEach { AttendeeRow(event, it, false, reload) } }
+                if (registered.isNotEmpty()) Column { registered.forEach { AttendeeRow(event, it, false, reload) } }
                 if (waitlist.isNotEmpty()) {
-                    CapsLabel(stringResource(R.string.reg_waitlist_header, waitlist.size), Modifier.padding(top = 4.dp), color = Agora.colors.warning)
-                    PeopleCard { waitlist.forEach { AttendeeRow(event, it, true, reload) } }
+                    CapsLabel(stringResource(R.string.reg_waitlist_header, waitlist.size), Modifier.padding(top = 8.dp), color = Agora.colors.warning)
+                    Column { waitlist.forEach { AttendeeRow(event, it, true, reload) } }
                 }
             }
         }
     }
 }
-
-@Composable
-private fun PeopleCard(content: @Composable ColumnScope.() -> Unit) =
-    AgoraCard(elevation = 0.dp, contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp), content = content)
 
 // Guests (signed up without an account through the shared link) are marked; editors see how to reach them
 @Composable
@@ -695,7 +612,7 @@ internal fun DeleteEventButton(actions: EventActions, modifier: Modifier = Modif
     }
 }
 
-// ---------- the head and the tabs shared by the layouts ----------
+// ---------- the head and the tabs ----------
 
 /** Kind and when ("GROSSEVENT · IN 3 TAGEN"), then the title. */
 @Composable
@@ -706,15 +623,12 @@ internal fun TitleBlock(facts: EventFacts, modifier: Modifier = Modifier) {
     }
 }
 
-/** When, where and - with [organiser] - who organises it for whom, as rows with their sign; the place opens the directions. */
+/** When and where, as rows with their sign; the place opens the directions. */
 @Composable
-internal fun HeadFacts(facts: EventFacts, actions: EventActions, modifier: Modifier = Modifier, organiser: Boolean = false) {
+internal fun HeadFacts(facts: EventFacts, actions: EventActions, modifier: Modifier = Modifier) {
     Column(modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
         FactRow(Icons.Outlined.CalendarMonth, Color(0xFF8B5CF6), facts.day, facts.time)
         if (facts.location.isNotBlank()) FactRow(Icons.Outlined.Place, Agora.colors.success, facts.location, null, actions.route)
-        if (organiser && facts.organiser.isNotBlank()) FactRow(
-            Icons.Outlined.Person, Agora.colors.warning, "${stringResource(R.string.event_detail_organised_by)} ${facts.organiser}", facts.audience
-        )
     }
 }
 
@@ -775,17 +689,12 @@ internal fun DutyBand(facts: EventFacts, modifier: Modifier = Modifier) {
     DutyLine(facts, modifier.fillMaxWidth().clip(shape).background(tint.copy(alpha = 0.08f)).border(1.dp, tint.copy(alpha = 0.25f), shape).padding(12.dp))
 }
 
-/** Which details the Infos tab shows below the description: none, who organises it for whom, or all of them. */
-internal enum class InfoDetails { None, People, All }
-
-/** The Infos tab: the description first ([description]), then the [details], delete for the editors at the end. */
+/** The Infos tab: the description first, then who organises the event for whom, delete for the editors at the end. */
 @Composable
-internal fun InfoTabContent(
-    facts: EventFacts, actions: EventActions, modifier: Modifier = Modifier, description: Boolean = true, details: InfoDetails = InfoDetails.None
-) {
+internal fun InfoTabContent(facts: EventFacts, actions: EventActions, modifier: Modifier = Modifier) {
     val event = facts.event
     Column(modifier, verticalArrangement = Arrangement.spacedBy(20.dp)) {
-        if (description) Column {
+        Column {
             Text(
                 stringResource(if (event.isTermin) R.string.about_termin else R.string.about_event),
                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold), color = Agora.colors.heading,
@@ -795,11 +704,7 @@ internal fun InfoTabContent(
             else Text(stringResource(R.string.event_detail_no_description), style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        when (details) {
-            InfoDetails.None -> Unit
-            InfoDetails.People -> EventFactsGroup(facts, actions, all = false)
-            InfoDetails.All -> EventFactsGroup(facts, actions, all = true)
-        }
+        EventFactsGroup(facts)
         DeleteEventButton(actions)
     }
 }
@@ -845,14 +750,14 @@ internal fun EventTabsRow(tabs: EventTabsState, modifier: Modifier = Modifier, o
     )
 }
 
-/** Where the tabs stand in every layout's list: after the cover and the head. */
+/** Where the tabs stand in the page's list: after the cover and the head. */
 internal const val TABS_INDEX = 2
 
 /** On phones the pinned tabs sit under a row as high as the floating back button's, with the event's title in it. */
 internal val PINNED_TITLE_ROW = 60.dp
 internal val PINNED_GAP = 8.dp
 
-/** Where a layout's list starts: right at the top on phones (the cover runs up under the status bar), under the header elsewhere. */
+/** Where the page's list starts: right at the top on phones (the cover runs up under the status bar), under the header elsewhere. */
 internal fun listTop(padding: PaddingValues, immersive: Boolean): Dp = if (immersive) 0.dp else padding.calculateTopPadding() + 4.dp
 
 /** Where the pinned tabs stand, from the top of the screen. */
