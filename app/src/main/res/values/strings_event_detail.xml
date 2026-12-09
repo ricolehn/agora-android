@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- An event's details: the head, the round actions, the tabs Infos, Ablauf and Teilnehmer, the sign-up bar -->
+<resources>
+    <string name="event_detail_tomorrow">Tomorrow</string>
+    <plurals name="event_detail_in_days">
+        <item quantity="one">In %d day</item>
+        <item quantity="other">In %d days</item>
+    </plurals>
+    <plurals name="event_detail_in_weeks">
+        <item quantity="one">In %d week</item>
+        <item quantity="other">In %d weeks</item>
+    </plurals>
+    <plurals name="event_detail_in_months">
+        <item quantity="one">In %d month</item>
+        <item quantity="other">In %d months</item>
+    </plurals>
+    <string name="event_detail_running">Happening now</string>
+    <string name="event_detail_over">Over</string>
+    <string name="event_detail_calendar">Calendar</string>
+    <string name="event_detail_route">Directions</string>
+    <string name="event_detail_share">Share</string>
+    <string name="event_detail_organiser">Organiser</string>
+    <string name="event_detail_for">For</string>
+    <plurals name="event_detail_places_free">
+        <item quantity="one">%d place left</item>
+        <item quantity="other">%d places left</item>
+    </plurals>
+    <string name="event_detail_sign_up">Sign up</string>
+    <string name="event_detail_waitlist_short">Waiting list</string>
+    <string name="event_detail_signed_up">You\'re in</string>
+    <string name="event_detail_your_task">Your task</string>
+    <string name="event_detail_from">from %1$s</string>
+    <string name="event_detail_asked_by">%1$s asks you for “%2$s”</string>
+    <string name="event_detail_asked">You were asked for “%1$s”</string>
+    <string name="event_detail_during">During the event</string>
+    <string name="event_detail_no_description">No description yet.</string>
+    <string name="event_detail_tab_info">Info</string>
+    <string name="event_detail_tab_plan">Plan</string>
+    <string name="event_detail_tab_people">Attendees</string>
+</resources>
