@@ -122,12 +122,12 @@ internal fun planRoleNames(event: AgoraEvent): List<String> = event.duties.map {
  * entry; "+ Eintrag hinzufügen" adds a task or a song.
  */
 @Composable
-fun PlanCard(event: AgoraEvent, user: User) {
+fun PlanCard(event: AgoraEvent, user: User, startExpanded: Boolean = false) {
     val container = LocalContainer.current
     val runner = rememberActionRunner()
     var items by remember(event.id) { mutableStateOf<List<ProgramItem>>(emptyList()) }
     var songs by remember { mutableStateOf<List<PlanSong>>(emptyList()) }
-    var expanded by rememberSaveable(event.id) { mutableStateOf(false) }
+    var expanded by rememberSaveable(event.id) { mutableStateOf(startExpanded) }
     var entry by remember { mutableStateOf<PlanEntryTarget?>(null) }
     var reload by remember { mutableStateOf(0) }
     val missingSong = stringResource(R.string.plan_song_missing_item)
@@ -272,10 +272,10 @@ private fun PlanProgress(fraction: Float, complete: Boolean, modifier: Modifier 
 // Colours of the web's plan: the order of service in sky blue, open requests in amber. The dark theme takes the app's
 // dimmed tones instead of the web's bright ones
 @Composable
-private fun planSky(): Color = if (isDark()) Color(0xFF5AB4DC) else Color(0xFF0284C7)
+internal fun planSky(): Color = if (isDark()) Color(0xFF5AB4DC) else Color(0xFF0284C7)
 
 @Composable
-private fun planAmber(): Color = if (isDark()) Agora.colors.warning else Color(0xFFD97706)
+internal fun planAmber(): Color = if (isDark()) Agora.colors.warning else Color(0xFFD97706)
 
 /** Where the line of a timeline row runs: from its top (an item or the heading above) and on to its bottom (an item below). */
 private data class TimelineEnds(val fromTop: Boolean, val toBottom: Boolean)
@@ -342,7 +342,7 @@ private fun PlanRow(
 
 /** A request to the viewer: the answer stays right in the row, with small round buttons like the web's. */
 @Composable
-private fun PlanAnswer(request: Duty, busy: Boolean, onRespond: (Duty, Boolean) -> Unit) {
+internal fun PlanAnswer(request: Duty, busy: Boolean, onRespond: (Duty, Boolean) -> Unit) {
     Column(Modifier.padding(top = 4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(stringResource(R.string.duty_you_were_asked), style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.8.sp, fontWeight = FontWeight.Bold),
             color = if (isDark()) Agora.colors.warning else Color(0xFFB45309))
@@ -361,7 +361,7 @@ private fun PlanAnswer(request: Duty, busy: Boolean, onRespond: (Duty, Boolean) 
 
 /** "+ Eintrag hinzufügen" as a quiet dashed outline under the plan. */
 @Composable
-private fun PlanAddButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
+internal fun PlanAddButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
     val dash = MaterialTheme.colorScheme.outline
     val secondary = MaterialTheme.colorScheme.onSurfaceVariant
     Row(
