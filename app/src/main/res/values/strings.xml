@@ -180,7 +180,6 @@
     <string name="events_registered_success">Registered successfully!</string>
     <string name="events_waitlist_success">Added to the waiting list</string>
     <string name="events_unregistered_success">Unregistered</string>
-    <string name="attendees">Attendees</string>
     <string name="delete_event">Delete event</string>
     <string name="events_delete_confirm">Do you really want to delete this event?</string>
     <string name="events_deleted_success">Event deleted</string>
@@ -348,11 +347,8 @@
         <item quantity="one">+%d more unread conversation</item>
         <item quantity="other">+%d more unread conversations</item>
     </plurals>
-    <string name="organizer_label">Organiser:</string>
-    <string name="location_label">Where / address</string>
     <string name="about_termin">About this appointment</string>
     <string name="about_event">About this event</string>
-    <string name="management">Management</string>
     <string name="pending_requests_short">Open requests</string>
     <string name="profile_picture">Profile picture</string>
     <string name="reg_places_taken">%1$d of %2$d places taken</string>
@@ -372,7 +368,6 @@
     <string name="reg_status_past_registered">You were registered</string>
     <string name="reg_status_past">Registration has closed</string>
     <string name="reg_status_past_sub">The event is over.</string>
-    <string name="reg_no_attendees">Nobody registered yet</string>
     <string name="reg_attendees_empty">As soon as someone registers, they appear here.</string>
     <string name="reg_waitlist_header">Waiting list · %1$d</string>
     <string name="duty_filled">%1$d of %2$d filled</string>
