@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The details of a booking of the history (treasurers) -->
+<resources>
+    <string name="booking_detail_member">Member</string>
+    <string name="booking_detail_booking">Booked as</string>
+    <string name="booking_detail_single">Single booking</string>
+    <string name="booking_detail_anonymous">Anonymous</string>
+    <string name="booking_detail_copy">Copy</string>
+    <string name="booking_detail_copied">Booking copied</string>
+    <string name="booking_detail_details">Details</string>
+    <string name="booking_detail_open_receipt">Open receipt %1$d</string>
+    <plurals name="booking_detail_receipts">
+        <item quantity="one">%d receipt</item>
+        <item quantity="other">%d receipts</item>
+    </plurals>
+</resources>

@@ -32,8 +32,6 @@ import androidx.compose.material.icons.outlined.Inbox
 import androidx.compose.material.icons.outlined.Payments
 import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.runtime.LaunchedEffect
-import org.agora.app.ui.components.AgoraSheet
-import org.agora.app.ui.components.CapsLabel
 import org.agora.app.ui.components.PageTitle
 import org.agora.app.ui.components.SecondaryButton
 import org.agora.app.ui.components.AgoraTextField
@@ -103,7 +101,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -111,7 +108,6 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
-import coil3.compose.AsyncImage
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -137,13 +133,11 @@ import org.agora.app.ui.components.EmptyState
 import org.agora.app.ui.components.GradientCard
 import org.agora.app.ui.components.LoadingBox
 import org.agora.app.ui.components.LocalContainer
-import org.agora.app.ui.components.Pill
 import org.agora.app.ui.components.SectionTitle
 import org.agora.app.ui.components.TextInputSheet
 import org.agora.app.ui.components.UserAvatar
 import org.agora.app.ui.components.containerViewModel
 import org.agora.app.ui.components.rememberActionRunner
-import org.agora.app.ui.components.rememberSheetController
 import org.agora.app.ui.theme.Agora
 import org.agora.app.util.Dates
 import org.agora.app.util.Money
@@ -257,6 +251,9 @@ fun TreasurerScreen(user: User, contentPadding: PaddingValues) {
     val uidByName = remember(state.people) { state.people.filter { it.uid.isNotBlank() }.associate { it.name.trim().lowercase() to it.uid } }
     var entryKind by rememberSaveable { mutableStateOf<String?>(null) }
     val canManage = user.canManageFinances || user.owner
+    // "Open member" from a booking's details: the member list shows the card opened
+    var openPersonId by rememberSaveable { mutableStateOf<String?>(null) }
+    fun avatarUid(tx: Transaction): String? = when (tx.type) { "pay" -> tx.personUid; "exp" -> uidByName[tx.who.trim().lowercase()]; else -> null }
 
     Box(Modifier.fillMaxSize()) {
         PullToRefreshBox(isRefreshing = state.loading && state.transactions.isNotEmpty(), onRefresh = vm::reload, modifier = Modifier.fillMaxSize()) {
@@ -313,8 +310,7 @@ fun TreasurerScreen(user: User, contentPadding: PaddingValues) {
                                 modifier = Modifier.padding(start = 4.dp, top = 6.dp))
                         }
                         items(txs, key = { "tx-${it.type}-${it.id}" }) { tx ->
-                            val avatarUid = when (tx.type) { "pay" -> tx.personUid; "exp" -> uidByName[tx.who.trim().lowercase()]; else -> null }
-                            TransactionRow(tx, avatarUid) { selectedTx = tx }
+                            TransactionRow(tx, avatarUid(tx)) { selectedTx = tx }
                         }
                     }
                     if (state.hasMore) item {
@@ -333,11 +329,15 @@ fun TreasurerScreen(user: User, contentPadding: PaddingValues) {
                     if (paying.isEmpty()) item { EmptyState(Icons.Outlined.People, stringResource(R.string.no_members)) }
                     if (overdue.isNotEmpty()) {
                         item(key = "h-overdue") { SectionTitle(stringResource(R.string.overdue_header), count = overdue.size, color = Agora.colors.danger) }
-                        items(overdue, key = { "person-${it.id}" }) { person -> ExpandablePersonCard(person, canManage, onChanged = vm::reload) }
+                        items(overdue, key = { "person-${it.id}" }) { person ->
+                            ExpandablePersonCard(person, canManage, onChanged = vm::reload, open = person.id == openPersonId, onOpened = { openPersonId = null })
+                        }
                     }
                     if (current.isNotEmpty()) {
                         item(key = "h-current") { SectionTitle(stringResource(R.string.current_members_header), count = current.size, color = Agora.colors.success) }
-                        items(current, key = { "person-${it.id}" }) { person -> ExpandablePersonCard(person, canManage, onChanged = vm::reload) }
+                        items(current, key = { "person-${it.id}" }) { person ->
+                            ExpandablePersonCard(person, canManage, onChanged = vm::reload, open = person.id == openPersonId, onOpened = { openPersonId = null })
+                        }
                     }
                 }
             }
@@ -353,7 +353,21 @@ fun TreasurerScreen(user: User, contentPadding: PaddingValues) {
         )
     }
 
-    selectedTx?.let { tx -> TransactionSheet(tx, canEdit = canManage, onEdit = { editingTx = tx }, onDismiss = { selectedTx = null }) }
+    selectedTx?.let { tx ->
+        BookingDetailSheet(
+            tx, canEdit = canManage,
+            onEdit = { editingTx = tx },
+            onChanged = { vm.reload(); store.refreshInBackground() },
+            onDismiss = { selectedTx = null },
+            person = state.people.firstOrNull { tx.type == "pay" && it.id == tx.personId },
+            avatarUid = avatarUid(tx),
+            onOpenMember = { person ->
+                openPersonId = person.id
+                peopleFilter = person.name
+                tab = 1
+            }
+        )
+    }
     // Treasurers change or delete a booking from its details, like the web's edit button; the member's own fee card
     // follows when it was one of their payments
     editingTx?.let { tx ->
@@ -404,48 +418,6 @@ private fun TransactionRow(tx: Transaction, avatarUid: String?, onClick: () -> U
     }
 }
 
-/** A booking's details; [canEdit]: treasurers get "Edit" ([onEdit] opens the edit sheet once this one is closed). */
-@Composable
-private fun TransactionSheet(tx: Transaction, canEdit: Boolean, onEdit: () -> Unit, onDismiss: () -> Unit) {
-    val container = LocalContainer.current
-    val locale = Dates.locale(LocalContext.current)
-    val sheet = rememberSheetController(onDismiss)
-    val receipts = receiptFiles(tx.receipt)
-    val (icon, tint) = txTypeStyle(tx)
-    val typeLabel = stringResource(when (tx.type) { "exp" -> R.string.tx_type_expense; "don" -> R.string.tx_type_donation; else -> R.string.tx_type_payment })
-    val amountColor = if (tx.isIncome) Agora.colors.success else Agora.colors.danger
-    AgoraSheet(
-        title = txTitle(tx), subtitle = typeLabel, icon = icon, iconTint = tint, onDismiss = onDismiss, controller = sheet,
-        actions = if (!canEdit) null else ({
-            SecondaryButton(onClick = { sheet.dismiss(onEdit) }, modifier = Modifier.weight(1f).height(46.dp)) {
-                ButtonLabel(stringResource(R.string.edit), Icons.Outlined.Edit)
-            }
-        })
-    ) {
-        // Amount hero tinted like the transaction type, date and standing-order flag below it
-        Column(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(amountColor.copy(alpha = 0.08f)).padding(vertical = 18.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Text(Money.signed(tx.amount, tx.isIncome), style = MaterialTheme.typography.headlineMedium, color = amountColor)
-            Text(Dates.short(tx.date, locale), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(top = 2.dp))
-            if (tx.isAuto) Pill(stringResource(R.string.standing_order), MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 8.dp))
-        }
-        if (tx.description.isNotBlank()) {
-            CapsLabel(stringResource(R.string.description))
-            Text(tx.description, style = MaterialTheme.typography.bodyLarge, color = Agora.colors.heading)
-        }
-        if (receipts.isNotEmpty()) CapsLabel(stringResource(R.string.receipts))
-        receipts.forEach { file ->
-            AsyncImage(
-                model = receiptImageRequest(container.repo.receiptUrl(file)), contentDescription = file, contentScale = ContentScale.FillWidth,
-                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(14.dp))
-            )
-        }
-    }
-}
-
 /** Who a booking is from or for; a donation without a name is "Donation" (the old API named it "Spende" itself). */
 @Composable
 internal fun txTitle(tx: Transaction): String = tx.who.ifBlank { if (tx.type == "don") stringResource(R.string.tx_type_donation) else "" }
@@ -465,11 +437,18 @@ internal fun txTypeStyle(tx: Transaction): Pair<androidx.compose.ui.graphics.vec
  * the combined history.
  */
 @Composable
-private fun ExpandablePersonCard(person: Person, canManage: Boolean, onChanged: () -> Unit) {
+private fun ExpandablePersonCard(person: Person, canManage: Boolean, onChanged: () -> Unit, open: Boolean = false, onOpened: () -> Unit = {}) {
     val container = LocalContainer.current
     val locale = Dates.locale(LocalContext.current)
     val appData by container.store.data.collectAsStateWithLifecycle()
-    var expanded by rememberSaveable(person.id) { mutableStateOf(false) }
+    var expanded by rememberSaveable(person.id) { mutableStateOf(open) }
+    // Asked for from a booking's details ("Open member"): opens once, also when it was closed before
+    LaunchedEffect(open) {
+        if (open) {
+            expanded = true
+            onOpened()
+        }
+    }
     var booking by rememberSaveable { mutableStateOf(false) }
     var changingStatus by rememberSaveable { mutableStateOf(false) }
     var managingOrder by remember { mutableStateOf<StandingOrder?>(null) }

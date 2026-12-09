@@ -276,6 +276,49 @@ fun PictureViewer(pictures: List<MediaFile>, start: Int, onClose: () -> Unit, on
     }
 }
 
+/**
+ * The receipts of a booking full screen ([urls], with their file [names]): swipe for the next one, pinch or double tap
+ * to zoom, tap to hide the bar. One that is no picture (a PDF) says it cannot be shown here.
+ */
+@Composable
+fun ReceiptViewer(urls: List<String>, names: List<String>, start: Int, onClose: () -> Unit) {
+    DarkViewer(onClose) {
+        val pager = rememberPagerState(initialPage = start) { urls.size }
+        val zooms = remember { mutableMapOf<Int, ZoomState>() }
+        var bar by remember { mutableStateOf(true) }
+        val current = zooms.getOrPut(pager.currentPage) { ZoomState() }
+        HorizontalPager(pager, userScrollEnabled = !current.zoomed, beyondViewportPageCount = 1, modifier = Modifier.fillMaxSize()) { index ->
+            val zoom = zooms.getOrPut(index) { ZoomState() }
+            LaunchedEffect(pager.currentPage) { if (pager.currentPage != index) zoom.reset() }
+            ZoomablePicture(urls[index], names.getOrNull(index).orEmpty(), zoom, onTap = { bar = !bar })
+        }
+        AnimatedVisibility(bar, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.align(Alignment.TopCenter)) {
+            ViewerBar(names.getOrNull(pager.currentPage).orEmpty(), if (urls.size > 1) "${pager.currentPage + 1} / ${urls.size}" else null, onClose) {}
+        }
+    }
+}
+
+/** One picture of [url] to zoom into, with a message when it cannot be shown. */
+@Composable
+private fun ZoomablePicture(url: String, name: String, zoom: ZoomState, onTap: () -> Unit) {
+    val context = LocalContext.current
+    var state by remember(url) { mutableStateOf<AsyncImagePainter.State?>(null) }
+    Box(Modifier.fillMaxSize().zoomable(zoom, onTap), contentAlignment = Alignment.Center) {
+        if (state is AsyncImagePainter.State.Error) {
+            ViewerMessage(stringResource(R.string.media_no_preview))
+            return@Box
+        }
+        AsyncImage(
+            model = remember(url) { ImageRequest.Builder(context).data(url).crossfade(true).build() },
+            contentDescription = name,
+            contentScale = ContentScale.Fit,
+            onState = { state = it },
+            modifier = Modifier.fillMaxSize().zoomed(zoom)
+        )
+        if (state == null || state is AsyncImagePainter.State.Loading) CircularProgressIndicator(color = Color.White.copy(alpha = 0.8f), strokeWidth = 3.dp)
+    }
+}
+
 /** Formats every Android phone shows as they are (only these may be opened as the original without a preview). */
 private val SHOWN_AS_IS = Regex("^image/(jpeg|png|gif|webp|bmp)$", RegexOption.IGNORE_CASE)
 

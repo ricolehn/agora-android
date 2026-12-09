@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Die Details einer Buchung des Verlaufs (Kassenwarte) -->
+<resources>
+    <string name="booking_detail_member">Mitglied</string>
+    <string name="booking_detail_booking">Gebucht als</string>
+    <string name="booking_detail_single">Einzelbuchung</string>
+    <string name="booking_detail_anonymous">Anonym</string>
+    <string name="booking_detail_copy">Kopieren</string>
+    <string name="booking_detail_copied">Buchung kopiert</string>
+    <string name="booking_detail_details">Details</string>
+    <string name="booking_detail_open_receipt">Beleg %1$d öffnen</string>
+    <plurals name="booking_detail_receipts">
+        <item quantity="one">%d Beleg</item>
+        <item quantity="other">%d Belege</item>
+    </plurals>
+</resources>
