@@ -4,7 +4,6 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.CalendarContract
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -13,6 +12,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
@@ -26,6 +27,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -37,11 +39,11 @@ import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Directions
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.EventAvailable
-import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Group
 import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.outlined.Handyman
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Place
 import androidx.compose.material.icons.outlined.Schedule
@@ -55,12 +57,15 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableIntState
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -105,6 +110,7 @@ import org.agora.app.ui.components.InfoTile
 import org.agora.app.ui.components.LoadingBox
 import org.agora.app.ui.components.LocalContainer
 import org.agora.app.ui.components.Pill
+import org.agora.app.ui.components.PillTabs
 import org.agora.app.ui.components.PrimaryButton
 import org.agora.app.ui.components.SecondaryButton
 import org.agora.app.ui.components.SecondaryStyle
@@ -120,8 +126,11 @@ import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
 import java.util.Locale
 
-/** The proposed layouts of an event's details, compared on the page itself until one is chosen. */
-enum class EventDetailStyle(val letter: String) { ForYou("A"), Poster("B"), Tabs("C"), Timeline("D") }
+/**
+ * The proposed layouts of an event's details, compared on the page itself until one is chosen. All have the round
+ * actions and the tabs Infos, Ablauf and Teilnehmer: E "Übersicht", F "Erst lesen", G "Anmeldung unten", H "Kompakt".
+ */
+enum class EventDetailStyle(val letter: String) { Overview("E"), ReadFirst("F"), SignUpBar("G"), Compact("H") }
 
 internal val ONLINE_HINTS = listOf("online", "zoom", "teams", "meet.google", "http://", "https://", "discord", "jitsi")
 
@@ -152,6 +161,8 @@ internal class EventFacts(
     val organiser: String,
     /** "Band", "Jugend und Technik"; null: for every member */
     val groups: String?,
+    /** "Termin für die Gruppe „Band“"; null: for every member */
+    val audience: String?,
     val myDuty: Duty?,
     /** When the viewer's task starts in the order of service ("15:00"), if it has a place there */
     val myDutyTime: String?,
@@ -210,6 +221,18 @@ internal fun rememberEventFacts(event: AgoraEvent, user: User, groups: List<Grou
     }
     val groupNames = event.targetGroupNames(groups)
     val and = stringResource(R.string.detail_groups_and)
+    val quoted = groupNames.map { "„$it“" }
+    val audience = quoted.takeIf { it.isNotEmpty() }?.let { names ->
+        stringResource(
+            when {
+                event.isTermin && names.size == 1 -> R.string.detail_groups_termin_one
+                event.isTermin -> R.string.detail_groups_termin_many
+                names.size == 1 -> R.string.detail_groups_event_one
+                else -> R.string.detail_groups_event_many
+            },
+            if (names.size > 1) names.dropLast(1).joinToString(", ") + " $and " + names.last() else names.first()
+        )
+    }
     return EventFacts(
         event = event,
         kind = stringResource(when {
@@ -242,6 +265,7 @@ internal fun rememberEventFacts(event: AgoraEvent, user: User, groups: List<Grou
         groups = groupNames.takeIf { it.isNotEmpty() }?.let { names ->
             if (names.size > 1) names.dropLast(1).joinToString(", ") + " $and " + names.last() else names.first()
         },
+        audience = audience,
         myDuty = myDuty,
         myDutyTime = myDutyTime,
         myRequest = event.myOpenRequest(user),
@@ -406,25 +430,34 @@ internal fun RowScope.RoundAction(icon: ImageVector, label: String, tint: Color,
     }
 }
 
-/** When, where, who organises it and for whom - the place opens the directions. */
+/**
+ * The event's details as rows in one card: who organises it and for whom; with [all] also when and where (the place
+ * opens the directions) and the registration's terms. Nothing when there is nothing to show.
+ */
 @Composable
-internal fun EventFactsGroup(facts: EventFacts, actions: EventActions, modifier: Modifier = Modifier, organiser: Boolean = true) {
-    InfoGroup(modifier) {
-        InfoTile(Icons.Outlined.CalendarMonth, Color(0xFF8B5CF6), stringResource(R.string.event_detail_when), "${facts.day}\n${facts.time}", grouped = true)
-        if (facts.location.isNotBlank()) {
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+internal fun EventFactsGroup(facts: EventFacts, actions: EventActions, modifier: Modifier = Modifier, all: Boolean = true) {
+    val event = facts.event
+    val rows = buildList<@Composable () -> Unit> {
+        if (all) add { InfoTile(Icons.Outlined.CalendarMonth, Color(0xFF8B5CF6), stringResource(R.string.event_detail_when), "${facts.day}\n${facts.time}", grouped = true) }
+        if (all && facts.location.isNotBlank()) add {
             InfoTile(Icons.Outlined.Place, Agora.colors.success, stringResource(R.string.event_detail_where), facts.location, onClick = actions.route, grouped = true) {
                 if (actions.route != null) Icon(Icons.Outlined.Directions, stringResource(R.string.event_detail_route), Modifier.padding(start = 10.dp).size(22.dp),
                     tint = Agora.colors.success)
             }
         }
-        if (organiser && facts.organiser.isNotBlank()) {
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        if (facts.organiser.isNotBlank()) add {
             InfoTile(Icons.Outlined.Person, Agora.colors.warning, stringResource(R.string.event_detail_organiser), facts.organiser, grouped = true)
         }
-        if (facts.groups != null) {
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            InfoTile(Icons.Outlined.Group, highlightIndigo(), stringResource(R.string.event_detail_for), facts.groups, grouped = true)
+        if (facts.groups != null) add { InfoTile(Icons.Outlined.Group, highlightIndigo(), stringResource(R.string.event_detail_for), facts.groups, grouped = true) }
+        if (all && event.requiresRegistration) add {
+            InfoTile(Icons.Outlined.Groups, MaterialTheme.colorScheme.primary, stringResource(R.string.registration), registrationMeta(event), grouped = true)
+        }
+    }
+    if (rows.isEmpty()) return
+    InfoGroup(modifier) {
+        rows.forEachIndexed { i, row ->
+            if (i > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            row()
         }
     }
 }
@@ -461,15 +494,15 @@ internal fun EventDescription(event: AgoraEvent, modifier: Modifier = Modifier, 
     } else Column(modifier) { body() }
 }
 
-/** Places taken and what is still free or needed: "41 von 60 Plätzen belegt · 19 frei · Mindestzahl 20 erreicht". */
+/** Places taken and what is still free or needed: "41 von 60 Plätzen belegt · 19 frei · Mindestzahl 20 erreicht" ([free]: with "19 frei"). */
 @Composable
-internal fun registrationMeta(event: AgoraEvent): String {
+internal fun registrationMeta(event: AgoraEvent, free: Boolean = true): String {
     val max = event.maxParticipants
     val count = event.registeredCount
-    val free = (max - count).coerceAtLeast(0)
+    val left = (max - count).coerceAtLeast(0)
     return listOfNotNull(
         if (max > 0) stringResource(R.string.reg_places_taken, count, max) else stringResource(R.string.reg_count, count),
-        if (max > 0) (if (free > 0) stringResource(R.string.reg_places_free, free) else stringResource(R.string.reg_booked_out)) else null,
+        if (max > 0 && free) (if (left > 0) stringResource(R.string.reg_places_free, left) else stringResource(R.string.reg_booked_out)) else null,
         if (event.minParticipants <= 0) null
         else if (count >= event.minParticipants) stringResource(R.string.reg_min_reached, event.minParticipants)
         else stringResource(R.string.reg_min_missing, event.minParticipants - count, event.minParticipants)
@@ -595,70 +628,35 @@ internal fun rememberAttendees(event: AgoraEvent): Pair<Attendees?, () -> Unit> 
     return attendees to { reload++ }
 }
 
-/** The attendees as a card: overlapping pictures and their number, the list on a tap (or open from the start). */
+/** The Teilnehmer tab: the places taken and still free, everyone signed up, the waiting list; editors can remove people. */
 @Composable
-internal fun AttendeesCard(event: AgoraEvent, modifier: Modifier = Modifier, startExpanded: Boolean = false, framed: Boolean = true) {
+internal fun AttendeesTab(event: AgoraEvent, modifier: Modifier = Modifier) {
     val (attendees, reload) = rememberAttendees(event)
-    var expanded by rememberSaveable(event.id) { mutableStateOf(startExpanded) }
     val registered = attendees?.registered.orEmpty()
     val waitlist = attendees?.waitlist.orEmpty()
-    val content: @Composable () -> Unit = {
-        Row(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable { expanded = !expanded }.padding(vertical = 2.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            if (registered.isNotEmpty()) {
-                AvatarStack(registered.map { (if (it.guest) "" else it.userId) to it.name })
-                Spacer(Modifier.width(10.dp))
-            } else IconTile(Icons.Outlined.Groups, MaterialTheme.colorScheme.primary, Modifier.padding(end = 10.dp), size = 32.dp)
-            Text(stringResource(if (registered.isEmpty()) R.string.reg_no_attendees else R.string.attendees), style = MaterialTheme.typography.titleSmall,
-                color = Agora.colors.heading)
-            if (registered.isNotEmpty()) Pill("${registered.size}", MaterialTheme.colorScheme.onSurfaceVariant, Modifier.padding(start = 8.dp))
-            Spacer(Modifier.weight(1f))
-            Icon(if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column {
+            Text(registrationMeta(event), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            PlacesBar(event, Modifier.padding(top = 8.dp))
         }
-        AnimatedVisibility(expanded) {
-            Column(Modifier.padding(top = 8.dp)) {
-                if (attendees == null) LoadingBox()
-                else if (registered.isEmpty() && waitlist.isEmpty()) Text(stringResource(R.string.reg_attendees_empty), style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 6.dp))
-                registered.forEach { AttendeeRow(event, it, false, reload) }
+        when {
+            attendees == null -> LoadingBox()
+            registered.isEmpty() && waitlist.isEmpty() -> Text(stringResource(R.string.reg_attendees_empty), style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            else -> {
+                if (registered.isNotEmpty()) PeopleCard { registered.forEach { AttendeeRow(event, it, false, reload) } }
                 if (waitlist.isNotEmpty()) {
-                    CapsLabel(stringResource(R.string.reg_waitlist_header, waitlist.size), Modifier.padding(top = 10.dp, bottom = 2.dp), color = Agora.colors.warning)
-                    waitlist.forEach { AttendeeRow(event, it, true, reload) }
+                    CapsLabel(stringResource(R.string.reg_waitlist_header, waitlist.size), Modifier.padding(top = 4.dp), color = Agora.colors.warning)
+                    PeopleCard { waitlist.forEach { AttendeeRow(event, it, true, reload) } }
                 }
             }
         }
     }
-    if (framed) AgoraCard(modifier, elevation = 0.dp, contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp, vertical = 12.dp)) { content() }
-    else Column(modifier) { content() }
 }
 
-/** Overlapping pictures of the first attendees ("+N" for the rest). */
 @Composable
-internal fun AvatarStack(people: List<Pair<String, String>>, max: Int = 5) {
-    val shown = people.take(max)
-    val rest = people.size - shown.size
-    val size = 30.dp
-    val step = 22.dp
-    // Fixed width with absolute positions, so the overlap doesn't leave a gap after the stack
-    Box(Modifier.width(size + step * (shown.size - 1) + if (rest > 0) step + 12.dp else 0.dp).height(size)) {
-        shown.forEachIndexed { i, (id, name) ->
-            Box(Modifier.offset(x = step * i).size(size).clip(CircleShape).background(MaterialTheme.colorScheme.surface).padding(2.dp)) {
-                UserAvatar(id, name, 26.dp)
-            }
-        }
-        if (rest > 0) Box(
-            Modifier.offset(x = step * shown.size).height(size).clip(CircleShape).background(MaterialTheme.colorScheme.surface).padding(2.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            Text(
-                "+$rest", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.clip(CircleShape).background(Agora.colors.surfaceAlt).padding(horizontal = 7.dp, vertical = 6.dp)
-            )
-        }
-    }
-}
+private fun PeopleCard(content: @Composable ColumnScope.() -> Unit) =
+    AgoraCard(elevation = 0.dp, contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp), content = content)
 
 // Guests (signed up without an account through the shared link) are marked; editors see how to reach them
 @Composable
@@ -694,5 +692,188 @@ internal fun DeleteEventButton(actions: EventActions, modifier: Modifier = Modif
     val delete = actions.delete ?: return
     SecondaryButton(onClick = delete, style = SecondaryStyle.Danger, modifier = modifier.fillMaxWidth()) {
         ButtonLabel(stringResource(R.string.delete_event), Icons.Outlined.Delete)
+    }
+}
+
+// ---------- the head and the tabs shared by the layouts ----------
+
+/** Kind and when ("GROSSEVENT · IN 3 TAGEN"), then the title. */
+@Composable
+internal fun TitleBlock(facts: EventFacts, modifier: Modifier = Modifier) {
+    Column(modifier) {
+        KindLine(facts)
+        Text(facts.event.title, style = MaterialTheme.typography.headlineMedium, color = Agora.colors.heading, modifier = Modifier.padding(top = 6.dp))
+    }
+}
+
+/** When, where and - with [organiser] - who organises it for whom, as rows with their sign; the place opens the directions. */
+@Composable
+internal fun HeadFacts(facts: EventFacts, actions: EventActions, modifier: Modifier = Modifier, organiser: Boolean = false) {
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        FactRow(Icons.Outlined.CalendarMonth, Color(0xFF8B5CF6), facts.day, facts.time)
+        if (facts.location.isNotBlank()) FactRow(Icons.Outlined.Place, Agora.colors.success, facts.location, null, actions.route)
+        if (organiser && facts.organiser.isNotBlank()) FactRow(
+            Icons.Outlined.Person, Agora.colors.warning, "${stringResource(R.string.event_detail_organised_by)} ${facts.organiser}", facts.audience
+        )
+    }
+}
+
+@Composable
+private fun FactRow(icon: ImageVector, tint: Color, title: String, sub: String?, onClick: (() -> Unit)? = null) {
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        IconTile(icon, tint, size = 34.dp)
+        Column(Modifier.weight(1f).padding(start = 12.dp)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold), color = Agora.colors.heading)
+            if (!sub.isNullOrBlank()) Text(sub, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+/** What the event asks of the viewer: a request to answer, their task and - with [registration] - their sign-up. Nothing when there is none of it. */
+@Composable
+internal fun ForYouBlock(facts: EventFacts, actions: EventActions, modifier: Modifier = Modifier, registration: Boolean = true) {
+    val event = facts.event
+    val request = facts.myRequest
+    val signUp = registration && event.requiresRegistration
+    if (request == null && facts.myDuty == null && !signUp) return
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        request?.let { RequestNotice(it, actions) }
+        if (facts.myDuty != null) DutyBand(facts)
+        if (signUp) {
+            if (!event.isRegistered && !event.isWaitlisted && !facts.past) PlacesSummary(facts)
+            RegistrationState(facts, actions)
+        }
+    }
+}
+
+/** "Noch 19 Plätze frei" (or "Ausgebucht"), what is taken and needed, the bar. */
+@Composable
+internal fun PlacesSummary(facts: EventFacts, modifier: Modifier = Modifier) {
+    val event = facts.event
+    Column(modifier) {
+        Text(
+            when {
+                event.isFull -> stringResource(R.string.event_full)
+                event.maxParticipants > 0 -> pluralStringResource(R.plurals.event_detail_places_free, facts.free, facts.free)
+                else -> stringResource(R.string.registration)
+            },
+            style = MaterialTheme.typography.titleSmall, color = if (event.isFull) Agora.colors.danger else Agora.colors.heading
+        )
+        Text(registrationMeta(event, free = false), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        PlacesBar(event, Modifier.padding(top = 8.dp))
+    }
+}
+
+/** The viewer's own task on a softly tinted band. */
+@Composable
+internal fun DutyBand(facts: EventFacts, modifier: Modifier = Modifier) {
+    val tint = Agora.colors.duty
+    val shape = RoundedCornerShape(14.dp)
+    DutyLine(facts, modifier.fillMaxWidth().clip(shape).background(tint.copy(alpha = 0.08f)).border(1.dp, tint.copy(alpha = 0.25f), shape).padding(12.dp))
+}
+
+/** Which details the Infos tab shows below the description: none, who organises it for whom, or all of them. */
+internal enum class InfoDetails { None, People, All }
+
+/** The Infos tab: the description first ([description]), then the [details], delete for the editors at the end. */
+@Composable
+internal fun InfoTabContent(
+    facts: EventFacts, actions: EventActions, modifier: Modifier = Modifier, description: Boolean = true, details: InfoDetails = InfoDetails.None
+) {
+    val event = facts.event
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(20.dp)) {
+        if (description) Column {
+            Text(
+                stringResource(if (event.isTermin) R.string.about_termin else R.string.about_event),
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold), color = Agora.colors.heading,
+                modifier = Modifier.padding(bottom = 8.dp)
+            )
+            if (event.description.isNotBlank()) AgoraMarkdown(event.description)
+            else Text(stringResource(R.string.event_detail_no_description), style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        when (details) {
+            InfoDetails.None -> Unit
+            InfoDetails.People -> EventFactsGroup(facts, actions, all = false)
+            InfoDetails.All -> EventFactsGroup(facts, actions, all = true)
+        }
+        DeleteEventButton(actions)
+    }
+}
+
+internal enum class EventTab { Info, Plan, People }
+
+/** The tabs of an event's page: those it has, the one shown, and whether they stand pinned under the top while the page runs on beneath. */
+@Stable
+internal class EventTabsState(val options: List<EventTab>, private val chosen: MutableIntState) {
+    var selected: Int
+        get() = chosen.intValue.coerceIn(0, options.lastIndex)
+        set(value) {
+            chosen.intValue = value
+        }
+    var pinned by mutableStateOf(false)
+    val tab: EventTab get() = options[selected]
+    /** Tabs only where there is more than the Infos */
+    val shown: Boolean get() = options.size > 1
+}
+
+@Composable
+internal fun rememberEventTabs(event: AgoraEvent): EventTabsState {
+    val options = buildList {
+        add(EventTab.Info)
+        if (event.canAccessDutyPlan) add(EventTab.Plan)
+        if (event.requiresRegistration) add(EventTab.People)
+    }
+    val chosen = rememberSaveable(event.id) { mutableIntStateOf(0) }
+    return remember(options, chosen) { EventTabsState(options, chosen) }
+}
+
+@Composable
+internal fun EventTabsRow(tabs: EventTabsState, modifier: Modifier = Modifier, onSelect: (Int) -> Unit = { tabs.selected = it }) {
+    PillTabs(
+        tabs.options.map { tab ->
+            when (tab) {
+                EventTab.Info -> stringResource(R.string.event_detail_tab_info) to Icons.Outlined.Info
+                EventTab.Plan -> stringResource(R.string.event_detail_tab_plan) to Icons.Outlined.Schedule
+                EventTab.People -> stringResource(R.string.event_detail_tab_people) to Icons.Outlined.Groups
+            }
+        },
+        tabs.selected, onSelect, modifier
+    )
+}
+
+/** Where the tabs stand in every layout's list: after the cover and the head. */
+internal const val TABS_INDEX = 2
+
+/** On phones the pinned tabs sit under a row as high as the floating back button's, with the event's title in it. */
+internal val PINNED_TITLE_ROW = 60.dp
+internal val PINNED_GAP = 8.dp
+
+/** Where a layout's list starts: right at the top on phones (the cover runs up under the status bar), under the header elsewhere. */
+internal fun listTop(padding: PaddingValues, immersive: Boolean): Dp = if (immersive) 0.dp else padding.calculateTopPadding() + 4.dp
+
+/** Where the pinned tabs stand, from the top of the screen. */
+internal fun pinnedTop(padding: PaddingValues, immersive: Boolean): Dp =
+    padding.calculateTopPadding() + (if (immersive) PINNED_TITLE_ROW else 0.dp) + PINNED_GAP
+
+/** Pins the tabs once scrolling brings them up to [top], and lets them go when they come back below it. */
+@Composable
+internal fun TrackPinnedTabs(state: LazyListState, tabs: EventTabsState, top: Dp) {
+    val topPx = with(LocalDensity.current) { top.roundToPx() }
+    val shown = tabs.shown
+    LaunchedEffect(state, tabs, topPx, shown) {
+        if (!shown) {
+            tabs.pinned = false
+            return@LaunchedEffect
+        }
+        snapshotFlow {
+            val info = state.layoutInfo
+            val item = info.visibleItemsInfo.firstOrNull { it.index == TABS_INDEX }
+            // The item's offset counts from below the list's top padding; the viewport begins above it by that much
+            if (item != null) item.offset - info.viewportStartOffset <= topPx else state.firstVisibleItemIndex > TABS_INDEX
+        }.collect { tabs.pinned = it }
     }
 }

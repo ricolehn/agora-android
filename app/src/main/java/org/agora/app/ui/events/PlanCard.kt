@@ -119,15 +119,16 @@ internal fun planRoleNames(event: AgoraEvent): List<String> = event.duties.map {
  * The plan card of the event detail, drawn like the web's (renderDutyPlan): head with "x von y besetzt · 10:00 – 10:24",
  * then the order of service as a timeline (a line through blue times with a ring at every item, place number +
  * minutes without a time) and the tasks without a time in their own calm box below. Editors tap a row to open its
- * entry; "+ Eintrag hinzufügen" adds a task or a song.
+ * entry; "+ Eintrag hinzufügen" adds a task or a song. [inTab]: in a tab of its own, always open and without the arrow
+ * to fold it.
  */
 @Composable
-fun PlanCard(event: AgoraEvent, user: User, startExpanded: Boolean = false) {
+fun PlanCard(event: AgoraEvent, user: User, inTab: Boolean = false) {
     val container = LocalContainer.current
     val runner = rememberActionRunner()
     var items by remember(event.id) { mutableStateOf<List<ProgramItem>>(emptyList()) }
     var songs by remember { mutableStateOf<List<PlanSong>>(emptyList()) }
-    var expanded by rememberSaveable(event.id) { mutableStateOf(startExpanded) }
+    var expanded by rememberSaveable(event.id) { mutableStateOf(false) }
     var entry by remember { mutableStateOf<PlanEntryTarget?>(null) }
     var reload by remember { mutableStateOf(0) }
     val missingSong = stringResource(R.string.plan_song_missing_item)
@@ -159,7 +160,7 @@ fun PlanCard(event: AgoraEvent, user: User, startExpanded: Boolean = false) {
 
     AgoraCard {
         Row(
-            Modifier.clip(RoundedCornerShape(12.dp)).clickable { expanded = !expanded },
+            Modifier.clip(RoundedCornerShape(12.dp)).then(if (inTab) Modifier else Modifier.clickable { expanded = !expanded }),
             verticalAlignment = Alignment.CenterVertically
         ) {
             IconTile(Icons.AutoMirrored.Outlined.Article, Agora.colors.duty, size = 38.dp)
@@ -168,10 +169,10 @@ fun PlanCard(event: AgoraEvent, user: User, startExpanded: Boolean = false) {
                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold), color = Agora.colors.heading)
                 Text(meta, style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp), color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            Icon(if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (!inTab) Icon(if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         if (duties.isNotEmpty()) PlanProgress(filled.toFloat() / duties.size, filled == duties.size, Modifier.padding(top = 12.dp))
-        AnimatedVisibility(expanded) {
+        AnimatedVisibility(expanded || inTab) {
             Column(Modifier.padding(top = 6.dp)) {
                 val grouped = duties.groupBy { it.roleName.trim() }.filterKeys { it.isNotBlank() }
                 val used = mutableSetOf<String>()

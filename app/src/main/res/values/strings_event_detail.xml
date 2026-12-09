@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The details of an event: the proposed layouts A-D to choose from -->
+<!-- The details of an event: the proposed layouts E-H to choose from -->
 <resources>
     <string name="event_detail_style">Layout</string>
     <string name="event_detail_tomorrow">Tomorrow</string>
@@ -17,7 +17,6 @@
     </plurals>
     <string name="event_detail_running">Happening now</string>
     <string name="event_detail_over">Over</string>
-    <string name="event_detail_for_you">For you</string>
     <string name="event_detail_calendar">Calendar</string>
     <string name="event_detail_route">Directions</string>
     <string name="event_detail_share">Share</string>
@@ -25,8 +24,6 @@
     <string name="event_detail_where">Where</string>
     <string name="event_detail_organiser">Organiser</string>
     <string name="event_detail_for">For</string>
-    <string name="event_detail_no_registration">No sign-up needed</string>
-    <string name="event_detail_no_registration_sub">Just come along.</string>
     <plurals name="event_detail_places_free">
         <item quantity="one">%d place left</item>
         <item quantity="other">%d places left</item>
@@ -41,10 +38,10 @@
     <string name="event_detail_start">Start</string>
     <string name="event_detail_end">End</string>
     <string name="event_detail_during">During the event</string>
+    <string name="event_detail_no_description">No description yet.</string>
     <string name="event_detail_tab_info">Info</string>
     <string name="event_detail_tab_plan">Plan</string>
-    <string name="event_detail_tab_people">People</string>
-    <string name="event_detail_to_plan">Answer</string>
+    <string name="event_detail_tab_people">Attendees</string>
     <string name="event_detail_organised_by">Organised by</string>
     <string name="event_detail_whole_event">The whole event</string>
 </resources>
