@@ -1,28 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The details of a booking of the history (treasurers): the layouts A-D proposed to choose from -->
+<!-- The details of a booking of the history (treasurers) -->
 <resources>
-    <string name="booking_detail_preview">Layout</string>
-    <string name="booking_detail_income">Income</string>
     <string name="booking_detail_member">Member</string>
     <string name="booking_detail_booking">Booked as</string>
     <string name="booking_detail_single">Single booking</string>
     <string name="booking_detail_anonymous">Anonymous</string>
-    <string name="booking_detail_open_member">Open member</string>
     <string name="booking_detail_copy">Copy</string>
     <string name="booking_detail_copied">Booking copied</string>
     <string name="booking_detail_details">Details</string>
-    <string name="booking_detail_fee_account">Fee account</string>
-    <string name="booking_detail_history_of">Bookings of %1$s</string>
-    <string name="booking_detail_this">This booking</string>
-    <string name="booking_detail_no_others">No other bookings of %1$s so far.</string>
-    <string name="booking_detail_loaded_only">Only the entries loaded so far – older ones appear once more of the history is loaded.</string>
     <string name="booking_detail_open_receipt">Open receipt %1$d</string>
     <plurals name="booking_detail_receipts">
         <item quantity="one">%d receipt</item>
         <item quantity="other">%d receipts</item>
-    </plurals>
-    <plurals name="booking_detail_sum">
-        <item quantity="one">%1$d booking · %2$s</item>
-        <item quantity="other">%1$d bookings · %2$s in total</item>
     </plurals>
 </resources>

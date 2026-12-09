@@ -80,7 +80,6 @@ fun rememberSheetController(onDismiss: () -> Unit): SheetController {
 /**
  * Pull-up sheet in the Agora style (replaces the PWA's centred modals on Android): drag handle, tinted icon tile,
  * heavy title with subtitle and a round close button, a scrolling body and actions pinned to the bottom.
- * [leading]: in place of the icon tile, e.g. a person's picture.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -91,7 +90,6 @@ fun AgoraSheet(
     subtitle: String? = null,
     icon: ImageVector? = null,
     iconTint: Color = MaterialTheme.colorScheme.primary,
-    leading: (@Composable () -> Unit)? = null,
     controller: SheetController = rememberSheetController(onDismiss),
     actions: (@Composable RowScope.() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit
@@ -126,8 +124,7 @@ fun AgoraSheet(
         // soft shadows) in every frame
         Column(Modifier.fillMaxWidth().graphicsLayer().imePadding()) {
             Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 14.dp, top = 8.dp, bottom = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (leading != null) Box(Modifier.padding(end = 12.dp)) { leading() }
-                else if (icon != null) IconTile(icon, iconTint, Modifier.padding(end = 12.dp), size = 42.dp)
+                if (icon != null) IconTile(icon, iconTint, Modifier.padding(end = 12.dp), size = 42.dp)
                 Column(Modifier.weight(1f)) {
                     Text(title, style = MaterialTheme.typography.titleLarge, color = Agora.colors.heading, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     if (subtitle != null) Text(

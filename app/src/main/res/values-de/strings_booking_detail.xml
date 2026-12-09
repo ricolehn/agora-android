@@ -1,28 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Die Details einer Buchung des Verlaufs (Kassenwarte): die vorgeschlagenen Ansichten A-D zur Auswahl -->
+<!-- Die Details einer Buchung des Verlaufs (Kassenwarte) -->
 <resources>
-    <string name="booking_detail_preview">Ansicht</string>
-    <string name="booking_detail_income">Einnahme</string>
     <string name="booking_detail_member">Mitglied</string>
     <string name="booking_detail_booking">Gebucht als</string>
     <string name="booking_detail_single">Einzelbuchung</string>
     <string name="booking_detail_anonymous">Anonym</string>
-    <string name="booking_detail_open_member">Zum Mitglied</string>
     <string name="booking_detail_copy">Kopieren</string>
     <string name="booking_detail_copied">Buchung kopiert</string>
     <string name="booking_detail_details">Details</string>
-    <string name="booking_detail_fee_account">Beitragskonto</string>
-    <string name="booking_detail_history_of">Buchungen von %1$s</string>
-    <string name="booking_detail_this">Diese Buchung</string>
-    <string name="booking_detail_no_others">Bisher keine weiteren Buchungen von %1$s.</string>
-    <string name="booking_detail_loaded_only">Nur die bisher geladenen Einträge – ältere erscheinen, sobald im Verlauf mehr geladen ist.</string>
     <string name="booking_detail_open_receipt">Beleg %1$d öffnen</string>
     <plurals name="booking_detail_receipts">
         <item quantity="one">%d Beleg</item>
         <item quantity="other">%d Belege</item>
-    </plurals>
-    <plurals name="booking_detail_sum">
-        <item quantity="one">%1$d Buchung · %2$s</item>
-        <item quantity="other">%1$d Buchungen · zusammen %2$s</item>
     </plurals>
 </resources>

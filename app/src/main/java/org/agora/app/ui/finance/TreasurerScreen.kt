@@ -251,8 +251,6 @@ fun TreasurerScreen(user: User, contentPadding: PaddingValues) {
     val uidByName = remember(state.people) { state.people.filter { it.uid.isNotBlank() }.associate { it.name.trim().lowercase() to it.uid } }
     var entryKind by rememberSaveable { mutableStateOf<String?>(null) }
     val canManage = user.canManageFinances || user.owner
-    // The layout of a booking's details while the proposed ones are compared (switched on top of the sheet)
-    var detailStyle by rememberSaveable { mutableStateOf(BookingDetailStyle.Receipt) }
     // "Open member" from a booking's details: the member list shows the card opened
     var openPersonId by rememberSaveable { mutableStateOf<String?>(null) }
     fun avatarUid(tx: Transaction): String? = when (tx.type) { "pay" -> tx.personUid; "exp" -> uidByName[tx.who.trim().lowercase()]; else -> null }
@@ -357,21 +355,17 @@ fun TreasurerScreen(user: User, contentPadding: PaddingValues) {
 
     selectedTx?.let { tx ->
         BookingDetailSheet(
-            tx, style = detailStyle, canEdit = canManage,
+            tx, canEdit = canManage,
             onEdit = { editingTx = tx },
             onChanged = { vm.reload(); store.refreshInBackground() },
             onDismiss = { selectedTx = null },
             person = state.people.firstOrNull { tx.type == "pay" && it.id == tx.personId },
             avatarUid = avatarUid(tx),
-            history = state.transactions,
-            historyComplete = !state.hasMore && query.isBlank(),
             onOpenMember = { person ->
                 openPersonId = person.id
                 peopleFilter = person.name
                 tab = 1
-            },
-            onOpenBooking = { selectedTx = it },
-            onStyle = { detailStyle = it }
+            }
         )
     }
     // Treasurers change or delete a booking from its details, like the web's edit button; the member's own fee card

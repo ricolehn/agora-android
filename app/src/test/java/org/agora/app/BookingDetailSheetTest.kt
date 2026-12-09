@@ -1,6 +1,7 @@
 package org.agora.app
 
 import android.app.Application
+import android.content.ClipboardManager
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -19,6 +20,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
@@ -40,12 +44,11 @@ import org.agora.app.data.model.Transaction
 import org.agora.app.ui.components.LocalPictureVersions
 import org.agora.app.ui.components.ProvideAppLocals
 import org.agora.app.ui.finance.BookingDetailSheet
-import org.agora.app.ui.finance.BookingDetailStyle
-import org.agora.app.ui.finance.relatedBookings
 import org.agora.app.ui.theme.AgoraTheme
 import org.agora.app.util.Money
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -57,10 +60,10 @@ import java.io.ByteArrayOutputStream
 import java.util.Random
 
 /**
- * The details of a booking of the history (BookingDetail.kt) in the four proposed layouts, for a payment, an expense
- * with receipts and a donation: each shows the booking and its actions, the timeline opens another booking in its
- * place, a receipt opens full screen, and they draw in the light and the dark theme. With -PscreenshotsOut=<dir> the
- * drawings are also saved there as pictures.
+ * The details of a booking of the history (BookingDetail.kt) for a payment, an expense with receipts and a donation:
+ * each shows the booking and its round actions - edit, receipts, the member, copy, delete -, a receipt opens full
+ * screen, delete asks first, and they draw in the light and the dark theme. With -PscreenshotsOut=<dir> the drawings
+ * are also saved there as pictures.
  */
 @OptIn(DelicateCoilApi::class, ExperimentalRoborazziApi::class)
 @RunWith(RobolectricTestRunner::class)
@@ -73,9 +76,10 @@ class BookingDetailSheetTest {
     private val out = System.getProperty("agora.screenshots.out").orEmpty()
     private val server = FakeServer()
     private var theme by mutableStateOf(ThemeMode.LIGHT)
-    private var style by mutableStateOf(BookingDetailStyle.Receipt)
+    private var canEdit by mutableStateOf(true)
     private var shown by mutableStateOf<Transaction?>(null)
     private var edits = 0
+    private var member: Person? = null
 
     @Before
     fun serve() {
@@ -117,9 +121,8 @@ class BookingDetailSheetTest {
                         Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background))
                         shown?.let { open ->
                             BookingDetailSheet(
-                                open, style, canEdit = true, onEdit = { edits++ }, onChanged = {}, onDismiss = {},
-                                person = ANNA.takeIf { open.personId == ANNA.id }, history = HISTORY, historyComplete = true,
-                                onOpenMember = {}, onOpenBooking = { shown = it }, onStyle = null
+                                open, canEdit = canEdit, onEdit = { edits++ }, onChanged = {}, onDismiss = {},
+                                person = ANNA.takeIf { open.personId == ANNA.id }, onOpenMember = { member = it }
                             )
                         }
                     }
@@ -141,49 +144,52 @@ class BookingDetailSheetTest {
         if (out.isNotBlank()) captureScreenRoboImage("$out/$name.png")
     }
 
-    /** Draws the open booking in every layout as [kind]-A to -D. */
-    private fun drawEveryStyle(kind: String) = BookingDetailStyle.entries.forEach { s ->
-        compose.runOnIdle { style = s }
+    /** Draws the open booking as [kind], then in the dark theme as [kind]-dark. */
+    private fun drawLightAndDark(kind: String) {
+        draw(kind)
+        compose.runOnIdle { theme = ThemeMode.DARK }
+        draw("$kind-dark")
+        compose.runOnIdle { theme = ThemeMode.LIGHT }
+    }
+
+    /** Taps the round action labelled [label]. */
+    private fun tapAction(label: String) {
+        compose.onAllNodes(hasText(label) and hasClickAction()).onFirst().performClick()
         settle()
-        draw("$kind-${s.letter}")
     }
 
     @Test
-    fun everyLayoutShowsAPayment() {
+    fun aPaymentShowsTheMemberAndOpensThemInTheList() {
         show(PAYMENT)
-        BookingDetailStyle.entries.forEach { s ->
-            compose.runOnIdle { style = s }
-            compose.waitForIdle()
-            compose.onAllNodesWithText("+ " + Money.format(45.0)).onFirst().assertExists()
-            compose.onAllNodesWithText("Anna Muster").onFirst().assertExists()
-            compose.onAllNodesWithText("Beitrag Oktober bis Dezember").onFirst().assertExists()
-        }
-        drawEveryStyle("payment")
-        compose.runOnIdle { theme = ThemeMode.DARK }
-        drawEveryStyle("payment-dark")
+        compose.onAllNodesWithText("+ " + Money.format(45.0)).onFirst().assertExists()
+        compose.onAllNodesWithText("Anna Muster").onFirst().assertExists()
+        compose.onNodeWithText("Beitrag Oktober bis Dezember").assertExists()
+        compose.onNodeWithText("Donnerstag, 3. Dezember 2026").assertExists()
+        compose.onNodeWithText("Einzelbuchung").assertExists()
+        drawLightAndDark("payment")
+        tapAction("Mitglied")
+        assertEquals(ANNA, member)
     }
 
     @Test
-    fun everyLayoutShowsAnExpenseWithItsReceipts() {
+    fun anExpenseShowsItsReceipts() {
         show(EXPENSE)
-        BookingDetailStyle.entries.forEach { s ->
-            compose.runOnIdle { style = s }
-            settle(2)
-            compose.onAllNodesWithText("- " + Money.format(86.4)).onFirst().assertExists()
-            compose.onNodeWithContentDescription("beleg-getraenke.jpg").assertExists()
-            compose.onNodeWithContentDescription("beleg-baeckerei.jpg").assertExists()
-        }
-        drawEveryStyle("expense")
-        compose.runOnIdle { theme = ThemeMode.DARK }
-        drawEveryStyle("expense-dark")
+        compose.onAllNodesWithText("- " + Money.format(86.4)).onFirst().assertExists()
+        compose.onNodeWithText("2 BELEGE").assertExists()
+        compose.onNodeWithContentDescription("beleg-getraenke.jpg").assertExists()
+        compose.onNodeWithContentDescription("beleg-baeckerei.jpg").assertExists()
+        // Only a member's payment leads to a member
+        compose.onAllNodes(hasText("Mitglied") and hasClickAction()).assertCountEquals(0)
+        drawLightAndDark("expense")
     }
 
     @Test
-    fun everyLayoutShowsADonation() {
+    fun aDonationWithoutANameIsAnonymous() {
         show(DONATION)
-        drawEveryStyle("donation")
-        compose.runOnIdle { theme = ThemeMode.DARK }
-        drawEveryStyle("donation-dark")
+        compose.onAllNodesWithText("Familie Schmidt").onFirst().assertExists()
+        drawLightAndDark("donation")
+        show(DONATION.copy(who = ""))
+        compose.onAllNodesWithText("Anonym").onFirst().assertExists()
     }
 
     @Test
@@ -201,34 +207,31 @@ class BookingDetailSheetTest {
     @Test
     fun editOpensTheEditSheetAndDeleteAsksFirst() {
         show(EXPENSE)
-        compose.onAllNodesWithText("Bearbeiten").onFirst().performClick()
-        settle()
+        tapAction("Bearbeiten")
         assertEquals(1, edits)
         show(EXPENSE)
-        compose.onAllNodesWithText("Löschen").onFirst().performClick()
-        settle()
+        tapAction("Löschen")
         compose.onNodeWithText("Soll dieser Eintrag wirklich gelöscht werden? Dies kann nicht rückgängig gemacht werden.").assertExists()
-        draw("expense-A-delete")
+        draw("expense-delete")
     }
 
     @Test
-    fun theTimelineOpensAnotherBookingInPlace() {
-        show(PAYMENT)
-        compose.runOnIdle { style = BookingDetailStyle.Timeline }
-        settle()
-        compose.onNodeWithText("Beitrag Juli bis September").performClick()
-        settle()
-        assertEquals("p2", shown?.id)
-        compose.onAllNodesWithText("Beitrag Juli bis September").onFirst().assertExists()
-        compose.onNodeWithText("Diese Buchung").assertExists()
+    fun copyPutsTheBookingOnTheClipboard() {
+        show(EXPENSE)
+        tapAction("Kopieren")
+        val copied = context.getSystemService(ClipboardManager::class.java).primaryClip?.getItemAt(0)?.text.toString()
+        assertTrue(copied, copied.startsWith("Ausgabe · Jonas Weber · - " + Money.format(86.4)))
+        assertTrue(copied, copied.endsWith("Getränke und Snacks fürs Adventscafé"))
     }
 
     @Test
-    fun relatedBookingsAreTheSamePersonsNewestFirst() {
-        assertEquals(listOf("p1", "p2", "p3", "p4", "p5"), relatedBookings(PAYMENT, HISTORY).map { it.id })
-        assertEquals(listOf("e1", "e2", "e3"), relatedBookings(EXPENSE, HISTORY).map { it.id })
-        // By the name, whatever its case; one that is not in the history (any more) is still among them
-        assertEquals(listOf("d9", "d1", "d2"), relatedBookings(DONATION.copy(id = "d9", who = "familie schmidt", date = "2026-12-24"), HISTORY).map { it.id })
+    fun withoutTheRightToManageThereIsNothingToChange() {
+        canEdit = false
+        show(EXPENSE)
+        compose.onAllNodes(hasText("Bearbeiten") and hasClickAction()).assertCountEquals(0)
+        compose.onAllNodes(hasText("Löschen") and hasClickAction()).assertCountEquals(0)
+        compose.onAllNodes(hasText("Kopieren") and hasClickAction()).assertCountEquals(1)
+        compose.onAllNodes(hasText("Belege") and hasClickAction()).assertCountEquals(1)
     }
 
     private companion object {
@@ -247,20 +250,6 @@ class BookingDetailSheetTest {
             receipt = """["beleg-getraenke.jpg","beleg-baeckerei.jpg"]"""
         )
         val DONATION = Transaction(id = "d1", type = "don", who = "Familie Schmidt", date = "2026-12-01", amount = 250.0, description = "Für die Jugendfreizeit 2027")
-
-        val HISTORY = listOf(
-            PAYMENT,
-            DONATION,
-            EXPENSE,
-            Transaction(id = "p2", type = "pay", who = "Anna Muster", date = "2026-09-02", amount = 45.0, description = "Beitrag Juli bis September", personUid = "u-anna", personId = "p-anna"),
-            Transaction(id = "x1", type = "pay", who = "Peter Klein", date = "2026-08-30", amount = 30.0, description = "Beitrag", personId = "p-peter"),
-            Transaction(id = "e2", type = "exp", who = "Jonas Weber", date = "2026-08-14", amount = 32.9, description = "Druckerpatronen fürs Büro"),
-            Transaction(id = "p3", type = "pay", who = "Anna Muster", date = "2026-06-01", amount = 15.0, description = "Dauerauftrag", personUid = "u-anna", personId = "p-anna", isAuto = true),
-            Transaction(id = "p4", type = "pay", who = "Anna Muster", date = "2026-05-01", amount = 15.0, description = "Dauerauftrag", personUid = "u-anna", personId = "p-anna", isAuto = true),
-            Transaction(id = "e3", type = "exp", who = "jonas weber", date = "2026-03-02", amount = 120.0, description = "Blumen für Ostern"),
-            Transaction(id = "p5", type = "pay", who = "Anna Muster", date = "2026-04-01", amount = 15.0, description = "Dauerauftrag", personUid = "u-anna", personId = "p-anna", isAuto = true),
-            Transaction(id = "d2", type = "don", who = "Familie Schmidt", date = "2025-12-05", amount = 200.0, description = "Weihnachtsspende")
-        )
 
         /** The receipts of the expense and the shop on each. */
         val RECEIPTS = listOf("beleg-getraenke.jpg" to "Getränke Krüger", "beleg-baeckerei.jpg" to "Bäckerei Sonnenschein")
