@@ -80,8 +80,7 @@ fun rememberSheetController(onDismiss: () -> Unit): SheetController {
 /**
  * Pull-up sheet in the Agora style (replaces the PWA's centred modals on Android): drag handle, tinted icon tile,
  * heavy title with subtitle and a round close button, a scrolling body and actions pinned to the bottom.
- * [headerActions]: round buttons in the header before the close button. [header] false: no header row at all, the
- * content brings its own head.
+ * [header] false: no header row at all, the content brings its own head (a booking's details).
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -94,7 +93,6 @@ fun AgoraSheet(
     iconTint: Color = MaterialTheme.colorScheme.primary,
     controller: SheetController = rememberSheetController(onDismiss),
     actions: (@Composable RowScope.() -> Unit)? = null,
-    headerActions: (@Composable RowScope.() -> Unit)? = null,
     header: Boolean = true,
     content: @Composable ColumnScope.() -> Unit
 ) {
@@ -136,7 +134,6 @@ fun AgoraSheet(
                         maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp)
                     )
                 }
-                headerActions?.invoke(this)
                 Surface(
                     onClick = { controller.dismiss() },
                     shape = CircleShape,
