@@ -9,8 +9,4 @@
     <string name="booking_detail_copied">Buchung kopiert</string>
     <string name="booking_detail_details">Details</string>
     <string name="booking_detail_open_receipt">Beleg %1$d öffnen</string>
-    <plurals name="booking_detail_receipts">
-        <item quantity="one">%d Beleg</item>
-        <item quantity="other">%d Belege</item>
-    </plurals>
 </resources>

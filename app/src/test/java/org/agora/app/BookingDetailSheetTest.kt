@@ -61,9 +61,10 @@ import java.util.Random
 
 /**
  * The details of a booking of the history (BookingDetail.kt) for a payment, an expense with receipts and a donation:
- * each shows the booking and its round actions - edit, receipts, the member, copy, delete -, a receipt opens full
- * screen, delete asks first, and they draw in the light and the dark theme. With -PscreenshotsOut=<dir> the drawings
- * are also saved there as pictures.
+ * each shows the booking and its small round actions - edit, receipts, the member, copy, delete -, the receipts as
+ * previews from the start, the other facts once "Details" is unfolded; a receipt opens full screen, delete asks first,
+ * and they draw in the light and the dark theme. With -PscreenshotsOut=<dir> the drawings are also saved there as
+ * pictures.
  */
 @OptIn(DelicateCoilApi::class, ExperimentalRoborazziApi::class)
 @RunWith(RobolectricTestRunner::class)
@@ -163,10 +164,14 @@ class BookingDetailSheetTest {
         show(PAYMENT)
         compose.onAllNodesWithText("+ " + Money.format(45.0)).onFirst().assertExists()
         compose.onAllNodesWithText("Anna Muster").onFirst().assertExists()
+        // Folded: the note peeks out, the day in full and how it was booked wait under "Details"
         compose.onNodeWithText("Beitrag Oktober bis Dezember").assertExists()
+        compose.onNodeWithText("Einzelbuchung").assertDoesNotExist()
+        drawLightAndDark("payment")
+        compose.onNodeWithText("Details").performClick()
+        settle()
         compose.onNodeWithText("Donnerstag, 3. Dezember 2026").assertExists()
         compose.onNodeWithText("Einzelbuchung").assertExists()
-        drawLightAndDark("payment")
         tapAction("Mitglied")
         assertEquals(ANNA, member)
     }
@@ -175,7 +180,7 @@ class BookingDetailSheetTest {
     fun anExpenseShowsItsReceipts() {
         show(EXPENSE)
         compose.onAllNodesWithText("- " + Money.format(86.4)).onFirst().assertExists()
-        compose.onNodeWithText("2 BELEGE").assertExists()
+        // The receipts as previews right away, without unfolding the details or tapping "Belege"
         compose.onNodeWithContentDescription("beleg-getraenke.jpg").assertExists()
         compose.onNodeWithContentDescription("beleg-baeckerei.jpg").assertExists()
         // Only a member's payment leads to a member
@@ -222,6 +227,20 @@ class BookingDetailSheetTest {
         val copied = context.getSystemService(ClipboardManager::class.java).primaryClip?.getItemAt(0)?.text.toString()
         assertTrue(copied, copied.startsWith("Ausgabe · Jonas Weber · - " + Money.format(86.4)))
         assertTrue(copied, copied.endsWith("Getränke und Snacks fürs Adventscafé"))
+    }
+
+    /** "Details" unfolds the day in full, who, how it was booked and the note; the receipts stay below as they were. */
+    @Test
+    fun theDetailsFoldOut() {
+        show(EXPENSE)
+        compose.onNodeWithText("Samstag, 28. November 2026").assertDoesNotExist()
+        compose.onNodeWithText("Details").performClick()
+        settle()
+        compose.onNodeWithText("Samstag, 28. November 2026").assertExists()
+        compose.onNodeWithText("Ausgelegt von").assertExists()
+        compose.onNodeWithText("Gebucht als").assertExists()
+        compose.onNodeWithContentDescription("beleg-baeckerei.jpg").assertExists()
+        drawLightAndDark("expense-open")
     }
 
     @Test
