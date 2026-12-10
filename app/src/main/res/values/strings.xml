@@ -176,8 +176,6 @@
     <string name="event_places">%1$d / %2$d places</string>
     <string name="event_not_found">Event not found</string>
     <string name="registration">Registration</string>
-    <string name="event_register">Register (binding)</string>
-    <string name="event_join_waitlist">Join waiting list</string>
     <string name="events_registered_success">Registered successfully!</string>
     <string name="events_waitlist_success">Added to the waiting list</string>
     <string name="events_unregistered_success">Unregistered</string>
@@ -364,11 +362,7 @@
     <string name="reg_min_missing">%1$d more needed (min. %2$d)</string>
     <string name="error_min_above_max">The minimum of participants cannot be higher than the places.</string>
     <string name="reg_count">%1$d registered</string>
-    <string name="reg_status_registered">You are registered</string>
-    <string name="reg_status_registered_sub">We look forward to seeing you!</string>
     <string name="reg_leave">Unregister</string>
-    <string name="reg_status_waitlist">You are on the waiting list</string>
-    <string name="reg_status_waitlist_sub">You move up as soon as a place is free.</string>
     <string name="reg_waitlist_leave">Leave</string>
     <string name="reg_status_past_registered">You were registered</string>
     <string name="reg_status_past">Registration has closed</string>

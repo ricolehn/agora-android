@@ -174,8 +174,6 @@
     <string name="event_places">%1$d / %2$d Plätze</string>
     <string name="event_not_found">Event nicht gefunden</string>
     <string name="registration">Anmeldung</string>
-    <string name="event_register">Verbindlich anmelden</string>
-    <string name="event_join_waitlist">Auf Warteliste setzen</string>
     <string name="events_registered_success">Erfolgreich verbindlich angemeldet!</string>
     <string name="events_waitlist_success">Auf die Warteliste gesetzt</string>
     <string name="events_unregistered_success">Erfolgreich abgemeldet</string>
@@ -361,11 +359,7 @@
     <string name="reg_min_missing">noch %1$d nötig (mind. %2$d)</string>
     <string name="error_min_above_max">Die Mindestzahl kann nicht höher als die Plätze sein.</string>
     <string name="reg_count">%1$d angemeldet</string>
-    <string name="reg_status_registered">Du bist angemeldet</string>
-    <string name="reg_status_registered_sub">Wir freuen uns auf dich!</string>
     <string name="reg_leave">Abmelden</string>
-    <string name="reg_status_waitlist">Du stehst auf der Warteliste</string>
-    <string name="reg_status_waitlist_sub">Du rückst nach, sobald ein Platz frei wird.</string>
     <string name="reg_waitlist_leave">Verlassen</string>
     <string name="reg_status_past_registered">Du warst angemeldet</string>
     <string name="reg_status_past">Die Anmeldung ist beendet</string>
