@@ -22,6 +22,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -44,6 +45,7 @@ import org.agora.app.data.model.Transaction
 import org.agora.app.ui.components.LocalPictureVersions
 import org.agora.app.ui.components.ProvideAppLocals
 import org.agora.app.ui.finance.BookingDetailSheet
+import org.agora.app.ui.finance.BookingSheetStyle
 import org.agora.app.ui.theme.AgoraTheme
 import org.agora.app.util.Money
 import org.junit.After
@@ -78,6 +80,7 @@ class BookingDetailSheetTest {
     private var theme by mutableStateOf(ThemeMode.LIGHT)
     private var canEdit by mutableStateOf(true)
     private var shown by mutableStateOf<Transaction?>(null)
+    private var style by mutableStateOf(BookingSheetStyle.C)
     private var edits = 0
     private var member: Person? = null
 
@@ -122,7 +125,7 @@ class BookingDetailSheetTest {
                         shown?.let { open ->
                             BookingDetailSheet(
                                 open, canEdit = canEdit, onEdit = { edits++ }, onChanged = {}, onDismiss = {},
-                                person = ANNA.takeIf { open.personId == ANNA.id }, onOpenMember = { member = it }
+                                person = ANNA.takeIf { open.personId == ANNA.id }, onOpenMember = { member = it }, style = style
                             )
                         }
                     }
@@ -222,6 +225,36 @@ class BookingDetailSheetTest {
         val copied = context.getSystemService(ClipboardManager::class.java).primaryClip?.getItemAt(0)?.text.toString()
         assertTrue(copied, copied.startsWith("Ausgabe · Jonas Weber · - " + Money.format(86.4)))
         assertTrue(copied, copied.endsWith("Getränke und Snacks fürs Adventscafé"))
+    }
+
+    /** The more compact ideas E to H next to C: each booking in the light and the dark theme, as <kind>-<style>[-dark]. */
+    @Test
+    fun drawsTheStyles() {
+        BookingSheetStyle.entries.forEach { s ->
+            style = s
+            listOf("payment" to PAYMENT, "expense" to EXPENSE, "donation" to DONATION).forEach { (kind, tx) ->
+                show(tx)
+                drawLightAndDark("$kind-${s.name}")
+            }
+        }
+        // H with its details unfolded
+        style = BookingSheetStyle.H
+        show(EXPENSE)
+        compose.onNodeWithText("Details").performClick()
+        settle()
+        drawLightAndDark("expense-H-open")
+    }
+
+    /** Every style offers edit, copy and delete, as a labelled button or as a sign named for screen readers. */
+    @Test
+    fun everyStyleOffersTheActions() {
+        BookingSheetStyle.entries.forEach { s ->
+            style = s
+            show(PAYMENT)
+            listOf("Bearbeiten", "Kopieren", "Löschen", "Mitglied").forEach { label ->
+                compose.onAllNodes((hasText(label) or hasContentDescription(label)) and hasClickAction()).onFirst().assertExists("$label in ${s.name}")
+            }
+        }
     }
 
     @Test

@@ -80,6 +80,8 @@ fun rememberSheetController(onDismiss: () -> Unit): SheetController {
 /**
  * Pull-up sheet in the Agora style (replaces the PWA's centred modals on Android): drag handle, tinted icon tile,
  * heavy title with subtitle and a round close button, a scrolling body and actions pinned to the bottom.
+ * [headerActions]: round buttons in the header before the close button. [header] false: no header row at all, the
+ * content brings its own head.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -92,6 +94,8 @@ fun AgoraSheet(
     iconTint: Color = MaterialTheme.colorScheme.primary,
     controller: SheetController = rememberSheetController(onDismiss),
     actions: (@Composable RowScope.() -> Unit)? = null,
+    headerActions: (@Composable RowScope.() -> Unit)? = null,
+    header: Boolean = true,
     content: @Composable ColumnScope.() -> Unit
 ) {
     ModalBottomSheet(
@@ -123,7 +127,7 @@ fun AgoraSheet(
         // Own layer: dragging only moves the already drawn content instead of redrawing it (and its blurred
         // soft shadows) in every frame
         Column(Modifier.fillMaxWidth().graphicsLayer().imePadding()) {
-            Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 14.dp, top = 8.dp, bottom = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (header) Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 14.dp, top = 8.dp, bottom = 14.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (icon != null) IconTile(icon, iconTint, Modifier.padding(end = 12.dp), size = 42.dp)
                 Column(Modifier.weight(1f)) {
                     Text(title, style = MaterialTheme.typography.titleLarge, color = Agora.colors.heading, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -132,6 +136,7 @@ fun AgoraSheet(
                         maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp)
                     )
                 }
+                headerActions?.invoke(this)
                 Surface(
                     onClick = { controller.dismiss() },
                     shape = CircleShape,
@@ -144,13 +149,13 @@ fun AgoraSheet(
                     }
                 }
             }
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+            if (header) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
             Column(
                 Modifier
                     .weight(1f, fill = false)
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = 20.dp)
-                    .padding(top = 16.dp, bottom = if (actions == null) 8.dp else 16.dp)
+                    .padding(top = if (header) 16.dp else 6.dp, bottom = if (actions == null) 8.dp else 16.dp)
                     .then(if (actions == null) Modifier.navigationBarsPadding() else Modifier),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 content = content
