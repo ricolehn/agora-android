@@ -1,26 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Die Details eines Events: Kopf, runde Aktionen, die Reiter Infos, Ablauf und Teilnehmer, die Anmeldeleiste -->
+<!-- Die Details eines Events: die Reiter Infos und Ablauf, die Anmeldeleiste am Fuß -->
 <resources>
-    <string name="event_detail_tomorrow">Morgen</string>
-    <plurals name="event_detail_in_days">
-        <item quantity="one">In %d Tag</item>
-        <item quantity="other">In %d Tagen</item>
-    </plurals>
-    <plurals name="event_detail_in_weeks">
-        <item quantity="one">In %d Woche</item>
-        <item quantity="other">In %d Wochen</item>
-    </plurals>
-    <plurals name="event_detail_in_months">
-        <item quantity="one">In %d Monat</item>
-        <item quantity="other">In %d Monaten</item>
-    </plurals>
-    <string name="event_detail_running">Läuft gerade</string>
-    <string name="event_detail_over">Vorbei</string>
-    <string name="event_detail_calendar">Kalender</string>
-    <string name="event_detail_route">Route</string>
-    <string name="event_detail_share">Teilen</string>
-    <string name="event_detail_organiser">Veranstalter</string>
-    <string name="event_detail_for">Für</string>
     <plurals name="event_detail_places_free">
         <item quantity="one">Noch %d Platz frei</item>
         <item quantity="other">Noch %d Plätze frei</item>
@@ -28,13 +8,8 @@
     <string name="event_detail_sign_up">Anmelden</string>
     <string name="event_detail_waitlist_short">Warteliste</string>
     <string name="event_detail_signed_up">Du bist dabei</string>
-    <string name="event_detail_your_task">Deine Aufgabe</string>
-    <string name="event_detail_from">ab %1$s Uhr</string>
-    <string name="event_detail_asked_by">%1$s fragt dich für „%2$s“</string>
-    <string name="event_detail_asked">Du wurdest für „%1$s“ angefragt</string>
     <string name="event_detail_during">Während des Events</string>
     <string name="event_detail_no_description">Noch keine Beschreibung.</string>
     <string name="event_detail_tab_info">Infos</string>
     <string name="event_detail_tab_plan">Ablauf</string>
-    <string name="event_detail_tab_people">Teilnehmer</string>
 </resources>

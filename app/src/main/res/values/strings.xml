@@ -23,6 +23,7 @@
     <string name="you">You</string>
     <string name="all_day">All day</string>
     <string name="time_suffix"></string>
+    <string name="show_more">Show more</string>
     <string name="load_more">Load more…</string>
     <string name="offline">No connection to the server</string>
     <string name="error_generic">Something went wrong. Please try again.</string>
@@ -180,6 +181,7 @@
     <string name="events_registered_success">Registered successfully!</string>
     <string name="events_waitlist_success">Added to the waiting list</string>
     <string name="events_unregistered_success">Unregistered</string>
+    <string name="attendees">Attendees</string>
     <string name="delete_event">Delete event</string>
     <string name="events_delete_confirm">Do you really want to delete this event?</string>
     <string name="events_deleted_success">Event deleted</string>
@@ -347,8 +349,11 @@
         <item quantity="one">+%d more unread conversation</item>
         <item quantity="other">+%d more unread conversations</item>
     </plurals>
+    <string name="organizer_label">Organiser:</string>
+    <string name="location_label">Where / address</string>
     <string name="about_termin">About this appointment</string>
     <string name="about_event">About this event</string>
+    <string name="management">Management</string>
     <string name="pending_requests_short">Open requests</string>
     <string name="profile_picture">Profile picture</string>
     <string name="reg_places_taken">%1$d of %2$d places taken</string>
@@ -368,6 +373,7 @@
     <string name="reg_status_past_registered">You were registered</string>
     <string name="reg_status_past">Registration has closed</string>
     <string name="reg_status_past_sub">The event is over.</string>
+    <string name="reg_no_attendees">Nobody registered yet</string>
     <string name="reg_attendees_empty">As soon as someone registers, they appear here.</string>
     <string name="reg_waitlist_header">Waiting list · %1$d</string>
     <string name="duty_filled">%1$d of %2$d filled</string>
@@ -440,6 +446,10 @@
     <string name="home_register_open">Registration open</string>
     <string name="home_fee_open">%1$s open</string>
     <string name="home_fee_details">View</string>
+    <string name="detail_groups_event_one">Event for the group %1$s</string>
+    <string name="detail_groups_event_many">Event for the groups %1$s</string>
+    <string name="detail_groups_termin_one">Appointment for the group %1$s</string>
+    <string name="detail_groups_termin_many">Appointment for the groups %1$s</string>
     <string name="detail_groups_and">and</string>
     <string name="editor_title_label">Title</string>
     <string name="editor_title_hint">e.g. Bistro evening, youth meeting</string>
