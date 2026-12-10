@@ -53,9 +53,9 @@ import kotlin.math.roundToInt
 
 /**
  * The details of an event (EventDetailScreen) for a highlight with a picture, a plan and a registration seen by its
- * organiser, a Termin with a request to a member, and a weekend away that is booked out. With -PscreenshotsOut=<dir>
- * the drawings are saved there as pictures: the first screen, the whole page on a tall screen, the other tabs and the
- * tabs pinned under the top.
+ * organiser, a Termin with a request to a member, and a weekend away that is booked out and has no plan. With
+ * -PscreenshotsOut=<dir> the drawings are saved there as pictures: the first screen, the whole page on a tall screen,
+ * the plan's tab, the attendees opened and the tabs pinned under the top.
  */
 @OptIn(DelicateCoilApi::class, ExperimentalRoborazziApi::class)
 @RunWith(RobolectricTestRunner::class)
@@ -164,19 +164,25 @@ class EventDetailScreenTest {
         if (out.isNotBlank()) File(out, "description-top.txt").writeText(tops.joinToString("\n"))
     }
 
-    /** Max is asked for "Ton & Licht" and says yes right from the head of the page. */
+    /** Max is asked for "Ton & Licht" and says yes right in the plan's row. */
     @Test
-    fun theViewerAnswersARequestFromTheHead() {
+    fun theViewerAnswersARequestInThePlan() {
         server.on("POST", "/api/events/duties/b1/respond") { 200 to "{}" }
         show(BAND, MAX)
-        compose.onAllNodesWithText("Zusagen").onFirst().performClick()
+        compose.onNodeWithText("Zusagen").assertDoesNotExist()
+        compose.onNodeWithText("Ablauf").performClick()
+        settle(2)
+        compose.onNodeWithText("Zusagen").performClick()
         settle(3)
         val answers = server.calls("POST", "/api/events/duties/b1/respond")
         assertEquals(1, answers.size)
         assertEquals("accept", answers.last().json()["action"].toString().trim('"'))
     }
 
-    /** The bar at the foot: Lena, signed up, signs off; Max joins the waiting list of the booked-out Skifreizeit. */
+    /**
+     * The bar at the foot, the only place to sign up and off: Lena, signed up, signs off; Max joins the waiting list of
+     * the booked-out Skifreizeit, which has no plan and so no tabs.
+     */
     @Test
     fun theBarAtTheFootSignsUpAndOff() {
         server.on("POST", "/api/events/${ADVENT.id}/register") { 200 to "{}" }
@@ -187,27 +193,39 @@ class EventDetailScreenTest {
         settle(3)
         assertEquals(listOf("cancel"), server.calls("POST", "/api/events/${ADVENT.id}/register").map { it.json()["action"].toString().trim('"') })
         show(SKI, MAX)
+        compose.onNodeWithText("Infos").assertDoesNotExist()
         compose.onNodeWithText("Ausgebucht").assertExists()
         compose.onNodeWithText("Warteliste").performClick()
         settle(3)
         assertEquals(listOf("register"), server.calls("POST", "/api/events/${SKI.id}/register").map { it.json()["action"].toString().trim('"') })
     }
 
-    /** The other tabs, straight on the page: the plan and the people of the Adventsfeier, the people of the Skifreizeit. */
+    /** The registration card opens its attendees and the waiting list on a tap. */
     @Test
-    fun drawsTheTabs() {
+    @Config(qualifiers = "de-w411dp-h2600dp-xhdpi")
+    fun theAttendeesOpenInTheCard() {
+        show(SKI, MAX)
+        compose.onNodeWithText("Pia Wolf", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("Teilnehmer").performClick()
+        settle(3)
+        compose.onNodeWithText("Warteliste · 3", ignoreCase = true).assertExists()
+        compose.onAllNodesWithText("Pia", substring = true).onFirst().assertExists()
+        drawBoth("event-whole-ski-attendees")
+    }
+
+    /** The plan's tab, straight on the page: the order and the tasks of the Adventsfeier, the tasks of the Bandprobe. */
+    @Test
+    fun drawsThePlanTab() {
         show(ADVENT, LENA)
-        compose.onAllNodesWithText("Ablauf").onFirst().performClick()
+        compose.onNodeWithText("Ablauf").performClick()
         settle(2)
         compose.onNodeWithText("Dienstplan & Ablauf").assertExists()
         // The tasks without a time under their own heading, after the order of service
         compose.onNodeWithText("Während des Events", ignoreCase = true).assertExists()
         drawBoth("event-advent-plan")
-        compose.onAllNodesWithText("Teilnehmer").onFirst().performClick()
-        drawBoth("event-advent-people")
-        show(SKI, MAX)
-        compose.onAllNodesWithText("Teilnehmer").onFirst().performClick()
-        drawBoth("event-ski-people")
+        show(BAND, MAX)
+        compose.onNodeWithText("Ablauf").performClick()
+        drawBoth("event-band-plan")
     }
 
     /** Scrolled past the tabs they stay pinned under the top; a tab chosen there opens from its start, the tabs staying where they are. */
@@ -215,13 +233,13 @@ class EventDetailScreenTest {
     fun pinnedTabsFollowTheScroll() {
         show(ADVENT, LENA)
         compose.onNodeWithTag("pinned-tabs").assertDoesNotExist()
-        openPinned("Teilnehmer")
+        openPinned("Ablauf")
         compose.onNodeWithTag("pinned-tabs").assertExists()
-        compose.onNodeWithText("41 von 60 Plätzen belegt", substring = true).assertExists()
+        compose.onNodeWithText("Dienstplan & Ablauf").assertExists()
         drawBoth("event-advent-pinned")
     }
 
-    /** The plans of the Adventsfeier (order and tasks) and the Bandprobe (tasks only, one asked of Max) and the people, each whole under the pinned tabs. */
+    /** The plans of the Adventsfeier (order and tasks) and the Bandprobe (tasks only, one asked of Max), each whole under the pinned tabs. */
     @Test
     @Config(qualifiers = "de-w411dp-h2600dp-xhdpi")
     fun drawsTheWholeTabs() {
@@ -231,17 +249,18 @@ class EventDetailScreenTest {
         show(BAND, MAX)
         openPinned("Ablauf")
         drawBoth("event-whole-band-plan")
-        show(SKI, MAX)
-        openPinned("Teilnehmer")
-        drawBoth("event-whole-ski-people")
     }
 
-    /** Scrolls the page past its tabs and chooses [tab] in the pinned ones. */
+    /** Scrolls the page past its tabs (after the cover, the head and when and where) and chooses [tab] in the pinned ones. */
     private fun openPinned(tab: String) {
-        compose.onAllNodes(hasScrollToIndexAction()).onFirst().performScrollToIndex(3)
-        settle(2)
+        scrollPastTheTabs()
         compose.onNode(hasText(tab) and hasAnyAncestor(hasTestTag("pinned-tabs"))).performClick()
         settle(3)
+    }
+
+    private fun scrollPastTheTabs() {
+        compose.onAllNodes(hasScrollToIndexAction()).onFirst().performScrollToIndex(4)
+        settle(2)
     }
 
     /** On a tablet: the column in the middle under the plain header, and the tabs pinned under it. */
@@ -250,8 +269,7 @@ class EventDetailScreenTest {
     fun drawsATablet() {
         show(ADVENT, LENA)
         drawBoth("event-tablet-advent")
-        compose.onAllNodes(hasScrollToIndexAction()).onFirst().performScrollToIndex(3)
-        settle(2)
+        scrollPastTheTabs()
         compose.onNodeWithTag("pinned-tabs").assertExists()
         drawBoth("event-tablet-advent-pinned")
     }

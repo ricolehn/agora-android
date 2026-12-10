@@ -21,6 +21,7 @@
     <string name="you">Du</string>
     <string name="all_day">Ganztägig</string>
     <string name="time_suffix">Uhr</string>
+    <string name="show_more">Mehr anzeigen</string>
     <string name="load_more">Mehr laden…</string>
     <string name="offline">Keine Verbindung zum Server</string>
     <string name="error_generic">Etwas ist schiefgelaufen. Bitte erneut versuchen.</string>
@@ -173,11 +174,10 @@
     <string name="event_places">%1$d / %2$d Plätze</string>
     <string name="event_not_found">Event nicht gefunden</string>
     <string name="registration">Anmeldung</string>
-    <string name="event_register">Verbindlich anmelden</string>
-    <string name="event_join_waitlist">Auf Warteliste setzen</string>
     <string name="events_registered_success">Erfolgreich verbindlich angemeldet!</string>
     <string name="events_waitlist_success">Auf die Warteliste gesetzt</string>
     <string name="events_unregistered_success">Erfolgreich abgemeldet</string>
+    <string name="attendees">Teilnehmer</string>
     <string name="delete_event">Event löschen</string>
     <string name="events_delete_confirm">Möchtest du dieses Event wirklich löschen?</string>
     <string name="events_deleted_success">Event gelöscht</string>
@@ -345,8 +345,11 @@
         <item quantity="one">+%d weitere ungelesene Unterhaltung</item>
         <item quantity="other">+%d weitere ungelesene Unterhaltungen</item>
     </plurals>
+    <string name="organizer_label">Veranstalter:</string>
+    <string name="location_label">Wo / Adresse</string>
     <string name="about_termin">Über diesen Termin</string>
     <string name="about_event">Über dieses Event</string>
+    <string name="management">Verwaltung</string>
     <string name="pending_requests_short">Offene Anfragen</string>
     <string name="profile_picture">Profilbild</string>
     <string name="reg_places_taken">%1$d von %2$d Plätzen belegt</string>
@@ -356,15 +359,12 @@
     <string name="reg_min_missing">noch %1$d nötig (mind. %2$d)</string>
     <string name="error_min_above_max">Die Mindestzahl kann nicht höher als die Plätze sein.</string>
     <string name="reg_count">%1$d angemeldet</string>
-    <string name="reg_status_registered">Du bist angemeldet</string>
-    <string name="reg_status_registered_sub">Wir freuen uns auf dich!</string>
     <string name="reg_leave">Abmelden</string>
-    <string name="reg_status_waitlist">Du stehst auf der Warteliste</string>
-    <string name="reg_status_waitlist_sub">Du rückst nach, sobald ein Platz frei wird.</string>
     <string name="reg_waitlist_leave">Verlassen</string>
     <string name="reg_status_past_registered">Du warst angemeldet</string>
     <string name="reg_status_past">Die Anmeldung ist beendet</string>
     <string name="reg_status_past_sub">Das Event ist vorbei.</string>
+    <string name="reg_no_attendees">Noch niemand angemeldet</string>
     <string name="reg_attendees_empty">Sobald sich jemand anmeldet, erscheint die Person hier.</string>
     <string name="reg_waitlist_header">Warteliste · %1$d</string>
     <string name="duty_filled">%1$d von %2$d besetzt</string>
@@ -437,6 +437,10 @@
     <string name="home_register_open">Anmeldung offen</string>
     <string name="home_fee_open">%1$s offen</string>
     <string name="home_fee_details">Ansehen</string>
+    <string name="detail_groups_event_one">Event für die Gruppe %1$s</string>
+    <string name="detail_groups_event_many">Event für die Gruppen %1$s</string>
+    <string name="detail_groups_termin_one">Termin für die Gruppe %1$s</string>
+    <string name="detail_groups_termin_many">Termin für die Gruppen %1$s</string>
     <string name="detail_groups_and">und</string>
     <string name="editor_title_label">Titel</string>
     <string name="editor_title_hint">z. B. Bistro-Abend, Jugendtreff</string>

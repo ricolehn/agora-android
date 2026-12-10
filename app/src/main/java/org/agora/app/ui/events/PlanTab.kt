@@ -31,7 +31,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -46,6 +49,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontStyle
@@ -61,11 +65,15 @@ import org.agora.app.data.ProgramItem
 import org.agora.app.data.model.AgoraEvent
 import org.agora.app.data.model.Duty
 import org.agora.app.data.model.User
+import org.agora.app.data.planSongs
+import org.agora.app.data.program
 import org.agora.app.ui.components.CapsLabel
 import org.agora.app.ui.components.IconTile
+import org.agora.app.ui.components.LocalContainer
 import org.agora.app.ui.components.PrimaryButton
 import org.agora.app.ui.components.SecondaryButton
 import org.agora.app.ui.components.UserAvatar
+import org.agora.app.ui.components.rememberActionRunner
 import org.agora.app.ui.theme.Agora
 
 // --- One plan per event (web v3.1): duty roster and order of service merged. Entries in the order get their time
@@ -107,20 +115,54 @@ internal fun planFilled(duties: List<Duty>) = duties.count { it.status == "confi
 
 internal fun planRoleNames(event: AgoraEvent): List<String> = event.duties.map { it.roleName.trim() }.filter { it.isNotBlank() }.distinct()
 
+/** The order of service of an event and its songs, loaded with the page so its plan is there at once. */
+@Stable
+internal class PlanState {
+    var items by mutableStateOf<List<ProgramItem>>(emptyList())
+    var songs by mutableStateOf<List<PlanSong>>(emptyList())
+    var version by mutableIntStateOf(0)
+        private set
+
+    /** Loads the order afresh, after an entry of the plan was changed */
+    fun reload() {
+        version++
+    }
+}
+
+@Composable
+internal fun rememberPlanState(event: AgoraEvent): PlanState {
+    val container = LocalContainer.current
+    val plan = remember(event.id) { PlanState() }
+    // The order comes on its own (only for those who see the plan); live updates of the event (duties) also bring a fresh order
+    if (event.canAccessDutyPlan) LaunchedEffect(event.id, event.duties, plan.version) {
+        val program = runCatching { container.repo.program(event.id) }.getOrNull() ?: return@LaunchedEffect
+        plan.items = program.items
+        if (program.items.any { it.songId.isNotBlank() } && plan.songs.isEmpty()) plan.songs = runCatching { container.repo.planSongs() }.getOrDefault(emptyList())
+    }
+    return plan
+}
+
 /**
  * The Ablauf tab of an event, straight on the page and drawn like the web's plan (renderDutyPlan): its head with
  * "x von y besetzt · 10:00 – 10:24" and the bar, then the order of service as a timeline (a line through blue times
  * with a ring at every item, place number + minutes without a time) and the tasks without a time under their own
- * heading. Editors tap a row to open its entry; "+ Eintrag hinzufügen" adds a task or a song. The order of service is
- * the one the page loads ([EventFacts.program]).
+ * heading. Editors tap a row to open its entry; "+ Eintrag hinzufügen" adds a task or a song.
  */
 @Composable
-internal fun PlanTab(facts: EventFacts, actions: EventActions, user: User, modifier: Modifier = Modifier) {
-    val event = facts.event
-    val items = facts.program
-    val songs = facts.songs
+internal fun PlanTab(event: AgoraEvent, user: User, plan: PlanState, modifier: Modifier = Modifier) {
+    val container = LocalContainer.current
+    val resources = LocalResources.current
+    val runner = rememberActionRunner()
+    val items = plan.items
+    val songs = plan.songs
     var entry by remember { mutableStateOf<PlanEntryTarget?>(null) }
     val missingSong = stringResource(R.string.plan_song_missing_item)
+    val respond: (Duty, Boolean) -> Unit = { duty, accept ->
+        runner.run(resources.getString(if (accept) R.string.duty_accepted else R.string.duty_declined)) {
+            container.repo.respondToDuty(duty.id, accept)
+            container.store.refreshAll()
+        }
+    }
 
     val duties = event.duties
     val roles = planRoleNames(event)
@@ -183,8 +225,8 @@ internal fun PlanTab(facts: EventFacts, actions: EventActions, user: User, modif
                     note = item.note,
                     request = role?.let { answer(grouped[it].orEmpty()) },
                     user = user,
-                    busy = actions.busy,
-                    onRespond = actions.respond,
+                    busy = runner.busy,
+                    onRespond = respond,
                     onOpen = if (event.canEdit) ({ entry = PlanEntryTarget(itemId = item.id, role = role) }) else null
                 )
             }
@@ -198,8 +240,8 @@ internal fun PlanTab(facts: EventFacts, actions: EventActions, user: User, modif
                     note = roleDuties.firstOrNull { it.notes.isNotBlank() }?.notes.orEmpty(),
                     request = answer(roleDuties),
                     user = user,
-                    busy = actions.busy,
-                    onRespond = actions.respond,
+                    busy = runner.busy,
+                    onRespond = respond,
                     onOpen = if (event.canEdit) ({ entry = PlanEntryTarget(itemId = null, role = role) }) else null
                 )
             }
@@ -216,8 +258,8 @@ internal fun PlanTab(facts: EventFacts, actions: EventActions, user: User, modif
             user = user,
             items = items,
             target = target,
-            onItemsChanged = facts.setProgram,
-            onDismiss = { entry = null; facts.reloadPlan() }
+            onItemsChanged = { plan.items = it },
+            onDismiss = { entry = null; plan.reload() }
         )
     }
 }
@@ -250,10 +292,10 @@ private fun PlanProgress(fraction: Float, complete: Boolean, modifier: Modifier 
 // Colours of the web's plan: the order of service in sky blue, open requests in amber. The dark theme takes the app's
 // dimmed tones instead of the web's bright ones
 @Composable
-internal fun planSky(): Color = if (isDark()) Color(0xFF5AB4DC) else Color(0xFF0284C7)
+private fun planSky(): Color = if (isDark()) Color(0xFF5AB4DC) else Color(0xFF0284C7)
 
 @Composable
-internal fun planAmber(): Color = if (isDark()) Agora.colors.warning else Color(0xFFD97706)
+private fun planAmber(): Color = if (isDark()) Agora.colors.warning else Color(0xFFD97706)
 
 /** Where the line of a timeline row runs: from its top (an item or the heading above) and on to its bottom (an item below). */
 private data class TimelineEnds(val fromTop: Boolean, val toBottom: Boolean)
@@ -320,7 +362,7 @@ private fun PlanRow(
 
 /** A request to the viewer: the answer stays right in the row, with small round buttons like the web's. */
 @Composable
-internal fun PlanAnswer(request: Duty, busy: Boolean, onRespond: (Duty, Boolean) -> Unit) {
+private fun PlanAnswer(request: Duty, busy: Boolean, onRespond: (Duty, Boolean) -> Unit) {
     Column(Modifier.padding(top = 4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(stringResource(R.string.duty_you_were_asked), style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.8.sp, fontWeight = FontWeight.Bold),
             color = if (isDark()) Agora.colors.warning else Color(0xFFB45309))
@@ -339,7 +381,7 @@ internal fun PlanAnswer(request: Duty, busy: Boolean, onRespond: (Duty, Boolean)
 
 /** "+ Eintrag hinzufügen" as a quiet dashed outline under the plan. */
 @Composable
-internal fun PlanAddButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
+private fun PlanAddButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
     val dash = MaterialTheme.colorScheme.outline
     val secondary = MaterialTheme.colorScheme.onSurfaceVariant
     Row(
