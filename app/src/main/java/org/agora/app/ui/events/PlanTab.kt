@@ -80,8 +80,6 @@ import org.agora.app.ui.theme.Agora
 // from the start and the durations, the others follow as tasks "during the whole event". People are always asked
 // through the duty roster, so requests, answers and reminders keep working.
 
-private val TIME = Regex("^\\d{1,2}:\\d{2}$")
-
 internal fun planAddMinutes(hhmm: String, minutes: Int): String {
     val (h, m) = hhmm.split(":").map { it.toInt() }
     val total = (((h * 60 + m + minutes) % 1440) + 1440) % 1440
@@ -90,7 +88,7 @@ internal fun planAddMinutes(hhmm: String, minutes: Int): String {
 
 /** Start time of every item (empty without an event start time). */
 internal fun planTimes(items: List<ProgramItem>, start: String): List<String> {
-    if (!TIME.matches(start)) return items.map { "" }
+    if (!planHasStart(start)) return items.map { "" }
     var offset = 0
     return items.map { item -> planAddMinutes(start, offset).also { offset += item.minutes ?: 0 } }
 }
@@ -292,10 +290,10 @@ private fun PlanProgress(fraction: Float, complete: Boolean, modifier: Modifier 
 // Colours of the web's plan: the order of service in sky blue, open requests in amber. The dark theme takes the app's
 // dimmed tones instead of the web's bright ones
 @Composable
-private fun planSky(): Color = if (isDark()) Color(0xFF5AB4DC) else Color(0xFF0284C7)
+internal fun planSky(): Color = if (isDark()) Color(0xFF5AB4DC) else Color(0xFF0284C7)
 
 @Composable
-private fun planAmber(): Color = if (isDark()) Agora.colors.warning else Color(0xFFD97706)
+internal fun planAmber(): Color = if (isDark()) Agora.colors.warning else Color(0xFFD97706)
 
 /** Where the line of a timeline row runs: from its top (an item or the heading above) and on to its bottom (an item below). */
 private data class TimelineEnds(val fromTop: Boolean, val toBottom: Boolean)
