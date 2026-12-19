@@ -116,7 +116,6 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -164,6 +163,7 @@ import org.agora.app.ui.components.TextInputSheet
 import org.agora.app.ui.components.containerViewModel
 import org.agora.app.ui.components.frosted
 import org.agora.app.ui.components.pageGutter
+import org.agora.app.ui.components.screenWidthDp
 import org.agora.app.ui.components.pagePadding
 import org.agora.app.ui.components.rememberActionRunner
 import org.agora.app.ui.components.softShadow
@@ -414,7 +414,8 @@ fun MediaScreen(onBack: () -> Unit) {
         snackbarHost = { SnackbarHost(LocalSnackbar.current) { AgoraSnackbar(it) } }
     ) { padding ->
         val density = LocalDensity.current
-        val screenWidth = LocalConfiguration.current.screenWidthDp
+        // The page beside the navigation (rail or sidebar on large screens)
+        val screenWidth = screenWidthDp()
         val phone = screenWidth < 600
         // Thumbnails as sharp as the tile (about a third of the screen on phones), from the server's fixed sizes
         val thumb = with(density) { thumbSize(((if (phone) screenWidth / 3 else 200).dp).roundToPx()) }

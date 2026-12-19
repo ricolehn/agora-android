@@ -70,7 +70,8 @@ import kotlin.math.roundToInt
  *
  * Every tab screen has its own bar (TabChrome; between tabs they are one shared element), so the selection lives
  * above them in [BottomBarState]: the bar of the new tab carries on with the slide the old one started. Everything
- * moves in the draw phase only.
+ * moves in the draw phase only. On large screens the same state drives the rail and the sidebar (Sidebar.kt), whose
+ * pill runs up and down the same way.
  */
 
 data class BottomNavItem(val label: String, val icon: ImageVector, val selectedIcon: ImageVector, val badge: Int = 0)
@@ -284,7 +285,7 @@ private fun RowScope.TabItem(index: Int, item: BottomNavItem, state: BottomBarSt
 
 /** Badge in the danger colour; it pops when the count goes up while the bar is shown (not for the count a tab opens with). */
 @Composable
-private fun TabBadge(count: Int) {
+internal fun TabBadge(count: Int, modifier: Modifier = Modifier) {
     val pop = remember { Animatable(1f) }
     var shown by remember { mutableIntStateOf(count) }
     LaunchedEffect(count) {
@@ -295,7 +296,7 @@ private fun TabBadge(count: Int) {
         shown = count
     }
     if (count > 0) Badge(
-        Modifier.graphicsLayer {
+        modifier.graphicsLayer {
             scaleX = pop.value
             scaleY = scaleX
         },
@@ -304,19 +305,27 @@ private fun TabBadge(count: Int) {
     ) { Text("$count") }
 }
 
-/** Where the bar and each tab's pill place are; [pill] is read in the draw phase. */
-private class BarGeometry(count: Int) {
+/**
+ * Where the bar and each tab's pill place are; [pill] is read in the draw phase. [vertical]: the places lie one below
+ * the other (rail, sidebar) and the pill runs up and down.
+ */
+internal class BarGeometry(count: Int, private val vertical: Boolean = false) {
     var bar: LayoutCoordinates? = null
     val slots = arrayOfNulls<LayoutCoordinates>(count)
 
-    /** The pill between its two ends, in the bar's coordinates: stretched, it gets a little thinner like a drop. */
+    /**
+     * The pill between its two ends, in the bar's coordinates: stretched, it gets a little thinner across its way like
+     * a drop.
+     */
     fun pill(state: BottomBarState): Rect? {
         val span = state.span()
         val bar = bar?.takeIf { it.isAttached } ?: return null
         val a = at(bar, span.start) ?: return null
         val b = at(bar, span.endInclusive) ?: return null
-        val squeeze = a.height * 0.08f * (span.endInclusive - span.start)
-        return Rect(min(a.left, b.left), min(a.top, b.top) + squeeze, max(a.right, b.right), max(a.bottom, b.bottom) - squeeze)
+        val squeeze = a.minDimension * 0.08f * (span.endInclusive - span.start)
+        val outline = Rect(min(a.left, b.left), min(a.top, b.top), max(a.right, b.right), max(a.bottom, b.bottom))
+        return if (vertical) Rect(outline.left + squeeze, outline.top, outline.right - squeeze, outline.bottom)
+            else Rect(outline.left, outline.top + squeeze, outline.right, outline.bottom - squeeze)
     }
 
     /** The pill's place at [position] tabs, between two tabs' places (and a little beyond the last ones on a bounce). */
