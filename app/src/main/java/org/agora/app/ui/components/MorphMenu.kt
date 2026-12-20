@@ -13,17 +13,21 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
@@ -81,6 +85,7 @@ import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.preferredFrameRate
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -106,7 +111,11 @@ import kotlin.math.roundToInt
  * The button draws its picture into a graphics layer. While the menu is shown the menu draws that layer instead, so
  * the picture that travels is the very same drawing: no second image request, nothing flashes. Everything moves in
  * the draw phase only (no recomposition or layout per frame). The menu is an overlay above header, page and bottom
- * bar (TabChrome) and is only composed while it is shown.
+ * bar (TabChrome) - on large screens above the sidebar and the page - and is only composed while it is shown.
+ *
+ * From the header's button the menu hangs down from the picture's top end corner. From the profile at the sidebar's
+ * foot ([MorphMenuRow], or a button made [upward]) it opens upwards like the web's: the picture at its bottom start
+ * corner, about where it was, the entries above it.
  */
 
 /** Open or closed, and how far the button has turned into the menu (width and height spring on their own). */
@@ -189,43 +198,100 @@ internal class MorphAnchor(val layer: GraphicsLayer) {
     var coordinates: LayoutCoordinates? = null
     /** Pressed, the picture gives way a little: the panel starts as large as the picture looks. */
     var scale: State<Float>? = null
+    /** The menu opens upwards from the picture's bottom start corner (the sidebar's foot). */
+    var upward: Boolean = false
+}
+
+/**
+ * The anchor of a button of [state] whose picture gives way a little while [interaction] presses it; leaving the screen
+ * while its menu is shown (another tab opened from a notification, a window made narrower), the menu goes with it.
+ */
+@Composable
+private fun rememberMorphAnchor(state: MorphMenuState, interaction: MutableInteractionSource, upward: Boolean): MorphAnchor {
+    val layer = rememberGraphicsLayer()
+    val anchor = remember(layer) { MorphAnchor(layer) }
+    val pressed by interaction.collectIsPressedAsState()
+    anchor.scale = animateFloatAsState(if (pressed) PRESSED_SCALE else 1f, spring(dampingRatio = 0.6f, stiffness = 800f), label = "press")
+    anchor.upward = upward
+    DisposableEffect(state, anchor) { onDispose { if (state.anchor === anchor) state.dismissNow() } }
+    return anchor
+}
+
+/** The picture [content] of a button: drawn into the anchor's layer, which the menu draws instead while it is shown. */
+@Composable
+private fun MorphPicture(state: MorphMenuState, anchor: MorphAnchor, content: @Composable () -> Unit) {
+    val handedOver by remember(state, anchor) { derivedStateOf { state.visible && state.anchor === anchor } }
+    Box(
+        Modifier
+            .onPlaced { anchor.coordinates = it }
+            .drawWithContent {
+                anchor.layer.record { this@drawWithContent.drawContent() }
+                if (!handedOver) drawLayer(anchor.layer)
+            }
+            .graphicsLayer {
+                val scale = anchor.scale?.value ?: 1f
+                scaleX = scale
+                scaleY = scale
+            }
+    ) { content() }
 }
 
 /**
  * Button that turns into the [MorphMenu] of [state], with [content] as its picture (the avatar), on a 48 dp touch
  * target. Pressed it gives way a little like an iOS button; while the menu is shown, the menu draws the picture.
+ * [upward]: the menu opens upwards from the picture (the rail's foot).
  */
 @Composable
-fun MorphMenuButton(state: MorphMenuState, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
-    val layer = rememberGraphicsLayer()
-    val anchor = remember(layer) { MorphAnchor(layer) }
+fun MorphMenuButton(state: MorphMenuState, modifier: Modifier = Modifier, upward: Boolean = false, content: @Composable () -> Unit) {
     val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-    anchor.scale = animateFloatAsState(if (pressed) PRESSED_SCALE else 1f, spring(dampingRatio = 0.6f, stiffness = 800f), label = "press")
-    val handedOver by remember(state, anchor) { derivedStateOf { state.visible && state.anchor === anchor } }
-    // Leaving the screen while its menu is shown (another tab opened from a notification): the menu goes with it
-    DisposableEffect(state, anchor) { onDispose { if (state.anchor === anchor) state.dismissNow() } }
+    val anchor = rememberMorphAnchor(state, interaction, upward)
     Box(
         modifier
             .size(48.dp)
             .clickable(interaction, indication = null, role = Role.Button) { state.open(anchor) },
         contentAlignment = Alignment.Center
+    ) { MorphPicture(state, anchor) { content() } }
+}
+
+/**
+ * The own profile at the foot of the sidebar (web: `#app-sidebar .profile-btn`): [picture] and [label] (the name) in a
+ * row that is one button and turns into the [MorphMenu] of [state], opening upwards - the menu's picture where the
+ * profile's was. While the menu is shown it draws the picture and the label steps back. A pointer over it tints it.
+ */
+@Composable
+fun MorphMenuRow(
+    state: MorphMenuState,
+    contentDescription: String,
+    modifier: Modifier = Modifier,
+    picture: @Composable () -> Unit,
+    label: @Composable RowScope.() -> Unit
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val anchor = rememberMorphAnchor(state, interaction, upward = true)
+    val hovered by interaction.collectIsHoveredAsState()
+    val pressed by interaction.collectIsPressedAsState()
+    val handedOver by remember(state, anchor) { derivedStateOf { state.visible && state.anchor === anchor } }
+    val tint by animateColorAsState(
+        if ((hovered || pressed) && !handedOver) Agora.colors.surfaceAlt else Color.Transparent, tween(150), label = "profileRow"
+    )
+    val labelAlpha by animateFloatAsState(if (handedOver) 0f else 1f, tween(if (handedOver) 90 else 220), label = "profileLabel")
+    Row(
+        modifier
+            .fillMaxWidth()
+            .clip(ProfileRowShape)
+            .drawBehind { drawRect(tint) }
+            .hoverable(interaction)
+            .clickable(interaction, indication = null, role = Role.Button) { state.open(anchor) }
+            .semantics(mergeDescendants = true) { this.contentDescription = contentDescription }
+            .padding(4.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Box(
-            Modifier
-                .onPlaced { anchor.coordinates = it }
-                .drawWithContent {
-                    layer.record { this@drawWithContent.drawContent() }
-                    if (!handedOver) drawLayer(layer)
-                }
-                .graphicsLayer {
-                    val scale = anchor.scale?.value ?: 1f
-                    scaleX = scale
-                    scaleY = scale
-                }
-        ) { content() }
+        MorphPicture(state, anchor) { picture() }
+        Row(Modifier.weight(1f).padding(start = 12.dp, end = 8.dp).graphicsLayer { alpha = labelAlpha }, verticalAlignment = Alignment.CenterVertically, content = label)
     }
 }
+
+private val ProfileRowShape = RoundedCornerShape(26.dp)
 
 /**
  * The menu of [state], above the whole screen: the button's picture travels into its top start corner with [title]
@@ -238,11 +304,13 @@ fun MorphMenu(state: MorphMenuState, title: String, subtitle: String?, paneTitle
     val anchor = state.anchor ?: return
     BackHandler(state.expanded) { state.close() }
     val statusBar = WindowInsets.statusBars.getTop(LocalDensity.current)
+    val navigationBar = WindowInsets.navigationBars.getBottom(LocalDensity.current)
+    val upward = anchor.upward
     val scrim = Agora.colors.shadow.copy(alpha = if (MaterialTheme.colorScheme.background.luminance() < 0.2f) 0.42f else 0.16f)
     val geometry = remember(state, anchor) { MorphGeometry(state, anchor) }
     val moving = state.width.isRunning || state.height.isRunning
     Layout(
-        content = { MorphPanel(geometry, title, subtitle, paneTitle, entries) },
+        content = { MorphPanel(geometry, title, subtitle, paneTitle, upward, entries) },
         modifier = Modifier
             .fillMaxSize()
             // High refresh rate while it moves, also when back closes it without a finger on the screen (FrameRate.kt)
@@ -261,8 +329,21 @@ fun MorphMenu(state: MorphMenuState, title: String, subtitle: String?, paneTitle
             val box = coordinates?.let { own -> button?.let { own.localBoundingBoxOf(it, clipBounds = false) } }
             val gap = AnchorOutset.roundToPx()
             val width = panel.width - 2 * margin
+            val ltr = layoutDirection == LayoutDirection.Ltr
+            if (upward) {
+                // The panel stands on the picture's bottom start corner, a little over it, and stays on the screen
+                val height = panel.height - 2 * margin
+                val start = if (ltr) (box?.left?.roundToInt() ?: edge) - gap
+                    else (box?.right?.roundToInt() ?: (constraints.maxWidth - edge)) + gap - width
+                val left = start.coerceIn(edge, (constraints.maxWidth - edge - width).coerceAtLeast(edge))
+                val bottom = ((box?.bottom?.roundToInt() ?: (constraints.maxHeight - navigationBar)) + gap)
+                    .coerceAtMost(constraints.maxHeight - navigationBar - gap)
+                val top = (bottom - height).coerceAtLeast(statusBar + gap)
+                panel.place(left - margin, top - margin)
+                return@layout
+            }
             // The panel hangs from the button's top end corner, a little over it, and stays on the screen
-            val start = if (layoutDirection == LayoutDirection.Ltr) (box?.right?.roundToInt() ?: (constraints.maxWidth - edge)) + gap - width
+            val start = if (ltr) (box?.right?.roundToInt() ?: (constraints.maxWidth - edge)) + gap - width
                 else (box?.left?.roundToInt() ?: edge) - gap
             val left = start.coerceIn(edge, (constraints.maxWidth - edge - width).coerceAtLeast(edge))
             val top = ((box?.top?.roundToInt() ?: statusBar) - gap).coerceAtLeast(statusBar + gap)
@@ -313,7 +394,9 @@ private val LocalMorphMenu = staticCompositionLocalOf<MorphGeometry?> { null }
  * glass, rim and shadow for that outline and the travelling picture on top.
  */
 @Composable
-private fun MorphPanel(geometry: MorphGeometry, title: String, subtitle: String?, paneTitle: String, entries: @Composable ColumnScope.() -> Unit) {
+private fun MorphPanel(
+    geometry: MorphGeometry, title: String, subtitle: String?, paneTitle: String, upward: Boolean, entries: @Composable ColumnScope.() -> Unit
+) {
     val state = geometry.state
     val density = LocalDensity.current
     val picture = geometry.anchor.coordinates?.size?.let { with(density) { DpSize(it.width.toDp(), it.height.toDp()) } } ?: DpSize(40.dp, 40.dp)
@@ -357,6 +440,11 @@ private fun MorphPanel(geometry: MorphGeometry, title: String, subtitle: String?
                 .width(IntrinsicSize.Max)
                 .padding(8.dp)
         ) {
+            // Opening upwards the picture and the name are at the foot (web: flex-col-reverse), the entries above them
+            if (upward) {
+                entries()
+                HorizontalDivider(Modifier.padding(top = 4.dp, bottom = 8.dp).morphReveal(), color = MaterialTheme.colorScheme.outlineVariant)
+            }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 // The picture lands here (drawn by the panel, see above)
                 Spacer(Modifier.size(picture).onPlaced { geometry.slot = it })
@@ -380,8 +468,10 @@ private fun MorphPanel(geometry: MorphGeometry, title: String, subtitle: String?
                     )
                 }
             }
-            HorizontalDivider(Modifier.padding(top = 8.dp, bottom = 4.dp).morphReveal(), color = MaterialTheme.colorScheme.outlineVariant)
-            entries()
+            if (!upward) {
+                HorizontalDivider(Modifier.padding(top = 8.dp, bottom = 4.dp).morphReveal(), color = MaterialTheme.colorScheme.outlineVariant)
+                entries()
+            }
         }
     }
 }
@@ -425,14 +515,19 @@ private class MorphGeometry(val state: MorphMenuState, val anchor: MorphAnchor) 
         return if (scope.layoutDirection == LayoutDirection.Ltr) frame.picture.x + width + gap - start else frame.picture.x - gap - start
     }
 
-    /** How far an entry is in: once the panel's lower edge has passed it, and only while the content is shown. */
+    /**
+     * How far an entry is in: once the panel's growing edge has passed it - the lower one, or the upper one of a menu
+     * that opens upwards -, and only while the content is shown.
+     */
     fun reveal(node: LayoutCoordinates?, density: Density): Float {
         val content = state.content.value
         val panel = panel?.takeIf { it.isAttached } ?: return content
         if (node == null || !node.isAttached) return content
         val frame = frame(density) ?: return content
         val top = panel.localPositionOf(node, Offset.Zero).y
-        return content * ((frame.rect.bottom - top) / node.size.height.coerceAtLeast(1)).coerceIn(0f, 1f)
+        val height = node.size.height.coerceAtLeast(1)
+        val passed = if (anchor.upward) top + height - frame.rect.top else frame.rect.bottom - top
+        return content * (passed / height).coerceIn(0f, 1f)
     }
 }
 
@@ -448,7 +543,8 @@ private fun Modifier.morphReveal(): Modifier {
     return onPlaced { node.coordinates = it }.graphicsLayer {
         val shown = geometry.reveal(node.coordinates, this)
         alpha = shown
-        translationY = (shown - 1f) * RevealShift.toPx()
+        // Comes in along with the edge that uncovers it: from above, or from below in a menu that opens upwards
+        translationY = (shown - 1f) * RevealShift.toPx() * (if (geometry.anchor.upward) -1f else 1f)
     }
 }
 
