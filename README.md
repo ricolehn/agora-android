@@ -118,7 +118,9 @@ Firebase project. The app contains **no** `google-services.json`:
 2. It initialises Firebase with it at runtime (and again when the user switches to a server with another project),
    fetches its FCM token and registers it at `/api/push/fcm/subscribe`.
 3. The backend sends every notification it sends as Web Push also as an FCM data message (same texts, same preferences:
-   duties, events, messages, finances). The app shows it itself and opens the matching screen when tapped.
+   duties, events, messages, finances). The app shows it itself and opens the matching screen when tapped. A mentoring
+   message (who wrote and what) never appears on the lock screen: it still sounds and is there once the phone is
+   unlocked. The other notifications follow the phone's lock screen setting.
 
 Server operators register an Android app with the package **`org.agora.app`** in their Firebase project and put its
 `google-services.json` and the service account key into the data directory (see *Android App Push Notifications* in the
