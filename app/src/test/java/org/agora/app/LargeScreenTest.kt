@@ -1,8 +1,10 @@
 package org.agora.app
 
 import android.app.Application
+import android.content.Context
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
@@ -102,6 +104,14 @@ class LargeScreenTest {
     /** The navigation entry [label] (bottom bar, rail or sidebar: a selectable tab). */
     private fun entry(label: String): SemanticsNodeInteraction = compose.onNode(isSelectable() and hasText(label), useUnmergedTree = false)
 
+    /** Home's greeting for [name] at whatever hour the test runs: "Good morning", "Hello" or "Good evening". */
+    private fun greeting(name: String): SemanticsMatcher {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        return listOf(R.string.home_greeting_morning, R.string.home_greeting_day, R.string.home_greeting_evening)
+            .map { hasText("${context.getString(it)}, $name", substring = true) }
+            .reduce { a, b -> a or b }
+    }
+
     /** The field to write a message in: the text field furthest right (the conversations' filter is on the left). */
     private fun composer(): SemanticsNodeInteraction {
         val fields = compose.onAllNodes(hasSetTextAction())
@@ -154,7 +164,7 @@ class LargeScreenTest {
         entry("Home").performClick()
         settle()
         compose.onNodeWithText("Appearance", substring = true, useUnmergedTree = true).assertDoesNotExist()
-        compose.onNodeWithText("Hello, Anna", substring = true, useUnmergedTree = true).assertExists()
+        compose.onNode(greeting("Anna"), useUnmergedTree = true).assertExists()
     }
 
     @Test
