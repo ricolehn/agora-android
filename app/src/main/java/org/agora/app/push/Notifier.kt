@@ -79,6 +79,9 @@ object Notifier {
             .setAutoCancel(true)
             .setContentIntent(pending)
             .setCategory(if (target == NotificationTarget.MESSAGES) NotificationCompat.CATEGORY_MESSAGE else NotificationCompat.CATEGORY_EVENT)
+            // A mentoring message shows who wrote and what: never on the lock screen, whatever the phone shows there
+            // otherwise (it still sounds and is there once the phone is unlocked). The others follow the phone's setting
+            .setVisibility(if (target == NotificationTarget.MESSAGES) NotificationCompat.VISIBILITY_SECRET else NotificationCompat.VISIBILITY_PRIVATE)
             .build()
         try {
             NotificationManagerCompat.from(context).notify(id, notification)

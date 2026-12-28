@@ -23,6 +23,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.os.PersistableBundle
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -164,9 +165,17 @@ fun openInBrowser(context: Context, url: String) {
     }
 }
 
-private fun copyToClipboard(context: Context, text: String) {
-    val clipboard = context.getSystemService(ClipboardManager::class.java)
-    clipboard.setPrimaryClip(ClipData.newPlainText("Agora", text))
+/**
+ * A [sensitive] text (the calendar link, which opens the calendar to anyone who has it) is marked as such: Android 13+
+ * shows no preview of it, and keyboards that keep a clipboard history are told to leave it out.
+ */
+internal fun copyToClipboard(context: Context, text: String, sensitive: Boolean = false) {
+    val clip = ClipData.newPlainText("Agora", text)
+    if (sensitive) {
+        // ClipDescription.EXTRA_IS_SENSITIVE, spelled out: the constant is from Android 13, the key works before it too
+        clip.description.extras = PersistableBundle().apply { putBoolean("android.content.extra.IS_SENSITIVE", true) }
+    }
+    context.getSystemService(ClipboardManager::class.java).setPrimaryClip(clip)
 }
 
 @Composable
@@ -391,7 +400,7 @@ fun SettingsScreen(user: User, onBack: () -> Unit) {
                             val f = feed
                             if (f != null) {
                                 AgoraTextField(f.feedUrl, {}, readOnly = true, label = { Text(stringResource(R.string.calendar_sub_feed_url)) }, singleLine = true,
-                                    trailingIcon = { IconButton(onClick = { copyToClipboard(context, f.feedUrl); scope.launch { snackbar.showSnackbar(copied) } }) { Icon(Icons.Outlined.ContentCopy, stringResource(R.string.copy_btn)) } },
+                                    trailingIcon = { IconButton(onClick = { copyToClipboard(context, f.feedUrl, sensitive = true); scope.launch { snackbar.showSnackbar(copied) } }) { Icon(Icons.Outlined.ContentCopy, stringResource(R.string.copy_btn)) } },
                                     modifier = Modifier.fillMaxWidth().padding(top = 10.dp))
                                 Column(Modifier.padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                     SecondaryButton(onClick = {

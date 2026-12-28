@@ -118,11 +118,35 @@ object Dates {
         LocalDateTime.ofInstant(Instant.ofEpochMilli(epochMillis), ZoneId.systemDefault())
             .format(DateTimeFormatter.ofLocalizedDateTime(FormatStyle.SHORT).withLocale(locale))
 
+    /** A chat timestamp (the server's "2026-12-10 09:41:00.000Z") on this device's clock. */
+    private fun chatLocal(iso: String): LocalDateTime? =
+        runCatching { Instant.parse(iso.replace(' ', 'T').let { if (it.endsWith("Z")) it else it + "Z" }) }.getOrNull()
+            ?.let { LocalDateTime.ofInstant(it, ZoneId.systemDefault()) }
+
     /** Chat timestamps: time for today, otherwise the date. */
     fun chatTime(iso: String, locale: Locale): String {
-        val instant = runCatching { Instant.parse(iso.replace(' ', 'T').let { if (it.endsWith("Z")) it else it + "Z" }) }.getOrNull() ?: return ""
-        val local = LocalDateTime.ofInstant(instant, ZoneId.systemDefault())
+        val local = chatLocal(iso) ?: return ""
         return if (local.toLocalDate() == LocalDate.now()) local.format(DateTimeFormatter.ofPattern("HH:mm"))
         else local.toLocalDate().format(DateTimeFormatter.ofLocalizedDate(FormatStyle.SHORT).withLocale(locale))
+    }
+
+    /** A message's time in its bubble ("09:41"); the day stands above the day's first message. */
+    fun chatClock(iso: String): String = chatLocal(iso)?.format(DateTimeFormatter.ofPattern("HH:mm")) ?: ""
+
+    /** The day a message was written, on this device's clock. */
+    fun chatDate(iso: String): LocalDate? = chatLocal(iso)?.toLocalDate()
+
+    /** The day above a day's messages: "Today", "Yesterday", "Thursday, 10 December" (with the year when it is another). */
+    fun chatDay(day: LocalDate, context: Context): String {
+        val today = LocalDate.now()
+        return when (day) {
+            today -> context.getString(R.string.today)
+            today.minusDays(1) -> context.getString(R.string.yesterday)
+            else -> {
+                val locale = locale(context)
+                val pattern = android.text.format.DateFormat.getBestDateTimePattern(locale, if (day.year == today.year) "EEEEdMMMM" else "EEEEdMMMMy")
+                day.format(DateTimeFormatter.ofPattern(pattern, locale))
+            }
+        }
     }
 }

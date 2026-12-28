@@ -103,6 +103,18 @@ import org.agora.app.ui.components.UserAvatar
 import org.agora.app.ui.components.rememberActionRunner
 import org.agora.app.ui.theme.Agora
 import org.agora.app.util.Dates
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.sp
+import org.agora.app.ui.components.columnCount
+import org.agora.app.ui.components.gridItems
+import org.agora.app.ui.components.pageGutter
+import org.agora.app.ui.components.screenWidthDp
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -119,10 +131,28 @@ fun MentoringScreen(user: User, contentPadding: PaddingValues, onOpenThread: (St
     var review by remember { mutableStateOf<List<Mentor>?>(null) }
     var contactMentor by remember { mutableStateOf<Mentor?>(null) }
     var filter by rememberSaveable { mutableStateOf("") }
+    // The conversation open in the messenger (large screens)
+    var selected by rememberSaveable { mutableStateOf<String?>(null) }
     val profile = data.mentorProfile
     val isManager = user.managesMentoring
     val locale = Dates.locale(LocalContext.current)
+    val messenger = messengerFits()
+    val mentorColumns = columnCount(320.dp)
 
+    // In the messenger a conversation opens beside the others (from the mentors, after contacting one, from Home);
+    // phones open it as its own page
+    val openThread: (String) -> Unit = { id ->
+        if (messenger) {
+            selected = id
+            tab = 0
+        } else onOpenThread(id)
+    }
+    val open by rememberUpdatedState(openThread)
+    LaunchedEffect(MentoringTabRequest.thread) {
+        val id = MentoringTabRequest.thread ?: return@LaunchedEffect
+        MentoringTabRequest.thread = null
+        open(id)
+    }
     LaunchedEffect(tab, mentorsKey) {
         if (tab == 1) mentors = runCatching { container.repo.mentors() }.getOrDefault(emptyList())
     }
@@ -131,7 +161,116 @@ fun MentoringScreen(user: User, contentPadding: PaddingValues, onOpenThread: (St
     }
     LaunchedEffect(Unit) { store.serverChanges.collect { areas -> if ("all" in areas || "mentoring" in areas) mentorsKey++ } }
 
-    PullToRefreshBox(isRefreshing = refreshing, onRefresh = { store.refreshInBackground(true); mentorsKey++ }, modifier = Modifier.fillMaxSize()) {
+    // The mentor button: the application, the application under review or one's own mentor profile
+    val mentorButton: @Composable (Modifier) -> Unit = { modifier ->
+        val status = profile.mentor?.status
+        when {
+            profile.exists && status == "pending" -> SecondaryButton(onClick = { profileSheet = true }, modifier = modifier, shape = CircleShape) {
+                ButtonLabel(stringResource(R.string.mentoring_application_pending), Icons.Outlined.HourglassTop)
+            }
+            profile.exists && status == "approved" -> SecondaryButton(onClick = { profileSheet = true }, modifier = modifier, shape = CircleShape) {
+                ButtonLabel(stringResource(R.string.mentoring_my_profile), Icons.Outlined.Verified)
+            }
+            else -> PrimaryButton(onClick = { profileSheet = true }, modifier = modifier, shape = CircleShape) {
+                ButtonLabel(stringResource(R.string.mentoring_apply_btn))
+            }
+        }
+    }
+    val tabs: @Composable (Modifier) -> Unit = { modifier ->
+        val unread = data.unreadThreads.size
+        PillTabs(
+            buildList {
+                add((stringResource(R.string.mentoring_tab_chats) + if (unread > 0) " ($unread)" else "") to null)
+                add(stringResource(R.string.mentoring_tab_find) to null)
+                if (isManager) add(stringResource(R.string.mentoring_tab_review) to null)
+            },
+            selected = tab, onSelect = { tab = it }, modifier = modifier
+        )
+    }
+
+    // The mentors (next to each other where there is room) and, for mentoring managers, the applications
+    fun LazyListScope.mentorsTab() {
+        val list = mentors
+        if (list == null) item { LoadingBox() }
+        else if (list.isEmpty()) item { EmptyState(Icons.Outlined.PersonSearch, stringResource(R.string.mentoring_no_mentors)) }
+        else gridItems(list, mentorColumns, key = { "m-${it.id}" }) { mentor, modifier ->
+            val existingThread = data.threads.firstOrNull { it.mentor == mentor.user && it.myRole == "mentee" }
+            MentorCard(
+                mentor, user,
+                showCapacity = mentor.user == user.userId || isManager,
+                modifier = modifier,
+                action = {
+                    when {
+                        mentor.user == user.userId -> SecondaryButton(onClick = { profileSheet = true }) { Text(stringResource(R.string.mentoring_edit_profile)) }
+                        existingThread != null -> SecondaryButton(onClick = { openThread(existingThread.id) }) {
+                            Icon(Icons.Outlined.ChatBubbleOutline, null, Modifier.size(18.dp))
+                            Text(" " + stringResource(R.string.mentoring_to_chat))
+                        }
+                        mentor.isFull || !mentor.isAccepting -> SecondaryButton(onClick = {}, enabled = false) { Text(stringResource(R.string.mentoring_full)) }
+                        else -> PrimaryButton(onClick = { contactMentor = mentor }) { Text(stringResource(R.string.mentoring_contact_anonymous)) }
+                    }
+                }
+            )
+        }
+    }
+    fun LazyListScope.reviewTab() {
+        item {
+            DropdownField(stringResource(R.string.filter), listOf("pending", "approved", "rejected", "all"), reviewFilter, {
+                stringResource(when (it) {
+                    "approved" -> R.string.mentor_status_approved
+                    "rejected" -> R.string.mentor_status_rejected
+                    "all" -> R.string.all
+                    else -> R.string.mentor_status_pending
+                })
+            }, { reviewFilter = it })
+        }
+        val list = review
+        if (list == null) item { LoadingBox() }
+        else if (list.isEmpty()) item { EmptyState(Icons.Outlined.PersonSearch, stringResource(R.string.mentoring_no_applications)) }
+        else items(list, key = { "r-${it.id}" }) { mentor -> ReviewCard(mentor, user) { mentorsKey++ } }
+    }
+
+    if (messenger) {
+        // Large screens: no banner card, one slim row with the title, the tabs and the mentor button above the
+        // messenger's frame (or the mentors, or the applications)
+        val gutter = pageGutter()
+        val bottom = contentPadding.calculateBottomPadding() + 24.dp
+        Column(Modifier.fillMaxSize().padding(top = contentPadding.calculateTopPadding())) {
+            MessengerHeader(
+                oneRow = screenWidthDp() >= 900,
+                tabs = tabs,
+                button = { mentorButton(Modifier) },
+                modifier = Modifier.fillMaxWidth().padding(start = gutter, end = gutter, top = 4.dp, bottom = 16.dp)
+            )
+            if (tab == 0) MessengerFrame(
+                threads = data.threads,
+                selected = selected,
+                onSelect = { selected = it },
+                filter = filter,
+                onFilter = { filter = it },
+                refreshing = refreshing,
+                onRefresh = { store.refreshInBackground(true) },
+                // The keyboard pushes the frame's foot up, the field to write in stays in sight
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .padding(start = gutter, end = gutter, bottom = bottom)
+                    .consumeWindowInsets(PaddingValues(bottom = bottom))
+                    .imePadding()
+            ) else PullToRefreshBox(
+                isRefreshing = refreshing,
+                onRefresh = { store.refreshInBackground(true); mentorsKey++ },
+                modifier = Modifier.weight(1f).fillMaxWidth()
+            ) {
+                LazyColumn(
+                    contentPadding = pagePadding(4.dp, contentPadding.calculateBottomPadding() + 24.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    if (tab == 1) mentorsTab() else reviewTab()
+                }
+            }
+        }
+    } else PullToRefreshBox(isRefreshing = refreshing, onRefresh = { store.refreshInBackground(true); mentorsKey++ }, modifier = Modifier.fillMaxSize()) {
         LazyColumn(
             contentPadding = pagePadding(contentPadding.calculateTopPadding() + 4.dp, contentPadding.calculateBottomPadding() + 24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -157,33 +296,11 @@ fun MentoringScreen(user: User, contentPadding: PaddingValues, onOpenThread: (St
                         Text(stringResource(R.string.mentoring_subtitle), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(top = 6.dp))
                         Spacer(Modifier.height(16.dp))
-                        val status = profile.mentor?.status
-                        val wide = Modifier
-                        when {
-                            profile.exists && status == "pending" -> SecondaryButton(onClick = { profileSheet = true }, modifier = wide, shape = CircleShape) {
-                                ButtonLabel(stringResource(R.string.mentoring_application_pending), Icons.Outlined.HourglassTop)
-                            }
-                            profile.exists && status == "approved" -> SecondaryButton(onClick = { profileSheet = true }, modifier = wide, shape = CircleShape) {
-                                ButtonLabel(stringResource(R.string.mentoring_my_profile), Icons.Outlined.Verified)
-                            }
-                            else -> PrimaryButton(onClick = { profileSheet = true }, modifier = wide, shape = CircleShape) {
-                                ButtonLabel(stringResource(R.string.mentoring_apply_btn))
-                            }
-                        }
+                        mentorButton(Modifier)
                     }
                 }
             }
-            item {
-                val unread = data.unreadThreads.size
-                PillTabs(
-                    buildList {
-                        add((stringResource(R.string.mentoring_tab_chats) + if (unread > 0) " ($unread)" else "") to null)
-                        add(stringResource(R.string.mentoring_tab_find) to null)
-                        if (isManager) add(stringResource(R.string.mentoring_tab_review) to null)
-                    },
-                    selected = tab, onSelect = { tab = it }
-                )
-            }
+            item { tabs(Modifier) }
             when (tab) {
                 0 -> {
                     item { SearchField(filter, { filter = it }, stringResource(R.string.filter_contacts)) }
@@ -215,45 +332,8 @@ fun MentoringScreen(user: User, contentPadding: PaddingValues, onOpenThread: (St
                         }
                     }
                 }
-                1 -> {
-                    val list = mentors
-                    if (list == null) item { LoadingBox() }
-                    else if (list.isEmpty()) item { EmptyState(Icons.Outlined.PersonSearch, stringResource(R.string.mentoring_no_mentors)) }
-                    else items(list, key = { "m-${it.id}" }) { mentor ->
-                        val existingThread = data.threads.firstOrNull { it.mentor == mentor.user && it.myRole == "mentee" }
-                        MentorCard(
-                            mentor, user,
-                            showCapacity = mentor.user == user.userId || isManager,
-                            action = {
-                                when {
-                                    mentor.user == user.userId -> SecondaryButton(onClick = { profileSheet = true }) { Text(stringResource(R.string.mentoring_edit_profile)) }
-                                    existingThread != null -> SecondaryButton(onClick = { onOpenThread(existingThread.id) }) {
-                                        Icon(Icons.Outlined.ChatBubbleOutline, null, Modifier.size(18.dp))
-                                        Text(" " + stringResource(R.string.mentoring_to_chat))
-                                    }
-                                    mentor.isFull || !mentor.isAccepting -> SecondaryButton(onClick = {}, enabled = false) { Text(stringResource(R.string.mentoring_full)) }
-                                    else -> PrimaryButton(onClick = { contactMentor = mentor }) { Text(stringResource(R.string.mentoring_contact_anonymous)) }
-                                }
-                            }
-                        )
-                    }
-                }
-                2 -> {
-                    item {
-                        DropdownField(stringResource(R.string.filter), listOf("pending", "approved", "rejected", "all"), reviewFilter, {
-                            stringResource(when (it) {
-                                "approved" -> R.string.mentor_status_approved
-                                "rejected" -> R.string.mentor_status_rejected
-                                "all" -> R.string.all
-                                else -> R.string.mentor_status_pending
-                            })
-                        }, { reviewFilter = it })
-                    }
-                    val list = review
-                    if (list == null) item { LoadingBox() }
-                    else if (list.isEmpty()) item { EmptyState(Icons.Outlined.PersonSearch, stringResource(R.string.mentoring_no_applications)) }
-                    else items(list, key = { "r-${it.id}" }) { mentor -> ReviewCard(mentor, user) { mentorsKey++ } }
-                }
+                1 -> mentorsTab()
+                2 -> reviewTab()
             }
         }
     }
@@ -262,14 +342,45 @@ fun MentoringScreen(user: User, contentPadding: PaddingValues, onOpenThread: (St
     contactMentor?.let { mentor ->
         ContactMentorSheet(mentor, onDismiss = { contactMentor = null }, onCreated = { threadId ->
             contactMentor = null
-            onOpenThread(threadId)
+            openThread(threadId)
         })
     }
 }
 
+/**
+ * The page's head in the messenger: title and subtitle, the tabs and the mentor button in one row where the page is
+ * wide enough, otherwise the tabs below title and button.
+ */
 @Composable
-private fun MentorCard(mentor: Mentor, user: User, showCapacity: Boolean, action: @Composable () -> Unit) {
-    AgoraCard {
+private fun MessengerHeader(oneRow: Boolean, tabs: @Composable (Modifier) -> Unit, button: @Composable () -> Unit, modifier: Modifier = Modifier) {
+    val title: @Composable (Modifier) -> Unit = { titleModifier ->
+        Column(titleModifier) {
+            Text(
+                stringResource(R.string.mentoring_title), style = MaterialTheme.typography.headlineMedium, color = Agora.colors.heading,
+                maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.semantics { heading() }
+            )
+            Text(
+                stringResource(R.string.mentoring_subtitle), style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp),
+                color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+    if (oneRow) Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+        title(Modifier.weight(1f))
+        tabs(Modifier.padding(horizontal = 24.dp).width(360.dp))
+        button()
+    } else Column(modifier, verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            title(Modifier.weight(1f).padding(end = 16.dp))
+            button()
+        }
+        tabs(Modifier.widthIn(max = 520.dp))
+    }
+}
+
+@Composable
+private fun MentorCard(mentor: Mentor, user: User, showCapacity: Boolean, modifier: Modifier = Modifier, action: @Composable () -> Unit) {
+    AgoraCard(modifier) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             UserAvatar(mentor.user, mentor.displayName, 52.dp, ring = if (mentor.status == "approved") AvatarRings.Mentor else null)
             Column(Modifier.weight(1f).padding(start = 12.dp)) {

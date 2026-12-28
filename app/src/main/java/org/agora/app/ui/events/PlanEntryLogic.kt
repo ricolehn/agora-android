@@ -6,46 +6,59 @@ import org.agora.app.data.model.AgoraEvent
 import org.agora.app.data.model.Candidate
 import org.agora.app.data.model.Duty
 
-// --- The entry card of the plan (one card whose rows unfold: Wer, Wann, Tonart, Notiz): what it offers and what
-// saving it does, apart from the drawing so it can be checked on its own.
+// --- The entry sheet of the plan (what it is, then Wer, Wann, Tonart and Notiz): what it offers and what saving it
+// does, apart from the drawing so it can be checked on its own.
 
-/** A person or group picked in the card: people get a request, groups are assigned straight away. */
+/** A person or group picked in the sheet: people get a request, groups are assigned straight away. */
 internal data class PlanPick(val userId: String?, val groupId: String?, val name: String) {
     val group: Boolean get() = groupId != null
 }
 
-/** Durations offered as chips in "Wann" (0: without a duration); any other is typed. */
-internal val PLAN_DURATIONS = listOf(0, 5, 10, 15, 20, 30, 45)
-
-/** Keys offered as chips for a song, as the songbook writes them; any other is typed. */
-internal val PLAN_KEYS = listOf("C", "D", "E", "F", "G", "A", "H", "B")
-
 internal const val PLAN_NOTE_MAX = 300
 internal const val PLAN_MINUTES_MAX = 600
-internal const val PLAN_KEY_MAX = 4
 
 /** A new task starts with this duration once it goes into the order, a song with [PLAN_SONG_MINUTES]. */
 internal const val PLAN_TASK_MINUTES = 10
 internal const val PLAN_SONG_MINUTES = 5
 
-/** One line of the small order in "Wann": an item that is there, or a gap the entry can go into. */
-internal sealed interface PlanSlotLine {
-    /** The gap before the item at [index] (or after the last); [time] its clock time (null without a start time of the event). */
-    data class Gap(val index: Int, val selected: Boolean, val time: String?) : PlanSlotLine
+/** The next duration in steps of five minutes, [up] or down (7 goes up to 10 and down to 5; 0: without a duration). */
+internal fun planStepMinutes(minutes: Int, up: Boolean): Int =
+    (if (up) (minutes / 5 + 1) * 5 else (minutes + 4) / 5 * 5 - 5).coerceIn(0, PLAN_MINUTES_MAX)
 
-    /**
-     * An item of the order once the entry is in: its start [time] (null without a duration or a start time of the event,
-     * then its [place] in the order is shown) and the minutes it [shift]s by against the plan as it is (less than 0:
-     * earlier).
-     */
-    data class Item(val title: String, val time: String?, val place: Int, val shift: Int) : PlanSlotLine
+// The twelve keys as German songbooks write them (B is B flat, H is B natural), each in its usual spelling
+private val MAJOR_KEYS = listOf("C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "B", "H")
+private val MINOR_KEYS = listOf("Cm", "C#m", "Dm", "Ebm", "Em", "Fm", "F#m", "Gm", "G#m", "Am", "Bm", "Hm")
+private val KEY_TEXT = Regex("^([A-H])([#b]?)(m?)$")
+private val KEY_NOTES = mapOf("C" to 0, "D" to 2, "E" to 4, "F" to 5, "G" to 7, "A" to 9, "B" to 10, "H" to 11)
+
+/** A key apart from its spelling: its [note] (0: C … 11: H), major or [minor]. */
+internal data class PlanKey(val note: Int, val minor: Boolean)
+
+/** The key a text names, null when it names none. Bb is B flat like B, as English songbooks write it. */
+internal fun planKey(text: String): PlanKey? {
+    val (letter, sign, minor) = KEY_TEXT.find(text.trim())?.destructured ?: return null
+    val step = when {
+        sign == "#" -> 1
+        sign == "b" && letter != "B" -> -1
+        else -> 0
+    }
+    return PlanKey(Math.floorMod(KEY_NOTES.getValue(letter) + step, 12), minor.isNotEmpty())
 }
 
+/** The keys to pick from, major or [minor]. One that is [known] already (the song's own, the chosen one) keeps its spelling (Db for C#). */
+internal fun planKeys(minor: Boolean, known: List<String>): List<String> =
+    (if (minor) MINOR_KEYS else MAJOR_KEYS).mapIndexed { note, name -> known.firstOrNull { planKey(it) == PlanKey(note, minor) }?.trim() ?: name }
+
 /**
- * Where an entry sits in the order: its [place] among the others (0: at the start), its time span ([start] null without
- * a start time of the event), the end of the whole order with it ([finish]), the item before it ([after], null: at the
- * start), the minutes every timed item after it [moves] by (null when they move differently or there is none) and the
- * [lines] of the small order with its gaps.
+ * An item of the order once the entry is in it: its start [time] (null without a duration or a start time of the event,
+ * then its [place] in the order is shown).
+ */
+internal data class PlanSlotItem(val title: String, val time: String?, val place: Int)
+
+/**
+ * Where an entry sits in the order: its [place] among the [others] (0: at the start), its time span ([start] null without
+ * a start time of the event), the end of the whole order with it ([finish]) and the minutes the order gets [longer] by
+ * (less than 0: shorter), and the item before it ([after], null: at the start).
  */
 internal data class PlanSlot(
     val place: Int,
@@ -53,11 +66,13 @@ internal data class PlanSlot(
     val start: String?,
     val end: String?,
     val finish: String?,
+    val longer: Int,
     val after: String?,
-    val last: Boolean,
-    val moves: Int?,
-    val lines: List<PlanSlotLine>
+    val others: List<PlanSlotItem>
 )
+
+/** The place the entry takes when the other item at [index] is tapped: that item's, which makes room (see [PlanSlot.place]). */
+internal fun planPlaceOf(index: Int, place: Int): Int = if (index < place) index else index + 1
 
 private val PLAN_TIME = Regex("^\\d{1,2}:\\d{2}$")
 
@@ -65,12 +80,11 @@ private val PLAN_TIME = Regex("^\\d{1,2}:\\d{2}$")
 internal fun planHasStart(start: String) = PLAN_TIME.matches(start)
 
 /**
- * The entry at [position] among the other items of the order with [minutes]: when it starts and ends, and how the
- * others move against now. [items] is the order as it is ([titles] their titles) and [own] the index of the entry's
- * own item in it (-1 for a new entry, which has no place yet): it leaves its place and goes to [position].
+ * The entry at [position] among the other items of the order with [minutes]: when it starts and ends, and when the
+ * others do with it. [items] is the order as it is ([titles] their titles) and [own] the index of the entry's own item
+ * in it (-1 for a new entry, which has no place yet): it leaves its place and goes to [position].
  */
 internal fun planSlot(items: List<ProgramItem>, titles: List<String>, own: Int, eventStart: String, position: Int, minutes: Int): PlanSlot {
-    val now = items.runningFold(0) { sum, item -> sum + (item.minutes ?: 0) }
     val others = items.indices.filter { it != own }
     val place = position.coerceIn(0, others.size)
     val length = minutes.coerceAtLeast(0)
@@ -79,24 +93,18 @@ internal fun planSlot(items: List<ProgramItem>, titles: List<String>, own: Int, 
     fun at(offset: Int) = if (timed) planAddMinutes(eventStart, offset) else null
     fun hasTime(i: Int) = timed && (items[others[i]].minutes ?: 0) > 0
     fun startOf(i: Int) = offsets[i] + if (i >= place) length else 0
-    val shifts = others.indices.map { i -> if (hasTime(i)) startOf(i) - now[others[i]] else 0 }
-    val lines = buildList {
-        for (i in 0..others.size) {
-            add(PlanSlotLine.Gap(i, i == place, at(offsets[i])))
-            if (i < others.size) add(PlanSlotLine.Item(
-                title = titles.getOrElse(others[i]) { "" },
-                time = if (hasTime(i)) at(startOf(i)) else null,
-                place = i + 1 + if (i >= place) 1 else 0,
-                shift = shifts[i]
-            ))
-        }
-    }
     return PlanSlot(
         place = place, minutes = length,
         start = at(offsets[place]), end = at(offsets[place] + length), finish = at(offsets[others.size] + length),
-        after = others.getOrNull(place - 1)?.let { titles.getOrNull(it) }, last = place == others.size,
-        moves = (place until others.size).filter(::hasTime).map { shifts[it] }.distinct().singleOrNull(),
-        lines = lines
+        longer = offsets[others.size] + length - planTotal(items),
+        after = others.getOrNull(place - 1)?.let { titles.getOrNull(it) },
+        others = others.indices.map { i ->
+            PlanSlotItem(
+                title = titles.getOrElse(others[i]) { "" },
+                time = if (hasTime(i)) at(startOf(i)) else null,
+                place = i + 1 + if (i >= place) 1 else 0
+            )
+        }
     )
 }
 
@@ -126,9 +134,16 @@ internal fun planMatchingSuggestions(pool: List<String>, typed: String): List<St
     return pool.filter { it.contains(text, ignoreCase = true) }
 }
 
+/** Songs of the songbook for what was typed as a name (two letters or more): those starting with it first, then those containing it. */
+internal fun planMatchingSongs(songs: List<PlanSong>, typed: String, limit: Int = 4): List<PlanSong> {
+    val text = typed.trim()
+    if (text.length < 2) return emptyList()
+    return songs.filter { it.title.contains(text, ignoreCase = true) }.sortedByDescending { it.title.startsWith(text, ignoreCase = true) }.take(limit)
+}
+
 internal fun planCandidateName(candidate: Candidate) = candidate.name.ifBlank { candidate.email }
 
-/** Members for the chips: who helps most often (across all events) first, then by name. */
+/** Members to pick from: who helps most often (across all events) first, then by name. */
 internal fun planRankPeople(candidates: List<Candidate>, events: List<AgoraEvent>): List<Candidate> {
     val counts = mutableMapOf<String, Int>()
     events.forEach { event ->
@@ -156,7 +171,7 @@ internal fun Duty.planWhoName(): String = when {
 
 internal fun planFirstName(name: String): String = name.trim().split(Regex("\\s+")).first()
 
-/** Short names for chips: the first name, the whole name where another one starts the same. */
+/** Short names for the faces: the first name, the whole name where another one starts the same. */
 internal fun planShortNames(names: List<String>): List<String> {
     val firsts = names.map { planFirstName(it) }
     return names.mapIndexed { i, name -> if (firsts.count { it.equals(firsts[i], ignoreCase = true) } > 1) name.trim() else firsts[i] }
@@ -169,7 +184,7 @@ internal fun planAndList(names: List<String>, pair: (String, String) -> String):
     else -> pair(names.dropLast(1).joinToString(", "), names.last())
 }
 
-/** How a new entry meets what the plan already has under its name (the card says what adding it does). */
+/** How a new entry meets what the plan already has under its name (the sheet says what adding it does). */
 internal enum class PlanClash {
     None,
 
@@ -212,7 +227,7 @@ internal data class PlanCommit(val roleName: String, val hasTask: Boolean, val e
 
 /**
  * Saving a new entry or an existing one ([editing]: [item] of the order and/or its task [role]), as the plan entry did
- * before the card: the entry is the task of its name, an item already standing for it is updated and moved to
+ * before the sheet had rows: the entry is the task of its name, an item already standing for it is updated and moved to
  * [position] (or taken out of the order), a new one is added there. [asking]: people are asked with it.
  */
 internal fun planCommit(

@@ -2,18 +2,29 @@ package org.agora.app
 
 import android.app.Application
 import android.content.Context
+import androidx.activity.ComponentDialog
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasAnyDescendant
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -21,6 +32,9 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import com.github.takahirom.roborazzi.captureScreenRoboImage
@@ -40,6 +54,7 @@ import org.agora.app.data.PlanSong
 import org.agora.app.data.local.ThemeMode
 import org.agora.app.data.PlanSongs
 import org.agora.app.data.Program
+import org.agora.app.data.ProgramItem
 import org.agora.app.data.model.Candidate
 import org.agora.app.data.model.Candidates
 import org.agora.app.ui.components.LocalPictureVersions
@@ -48,6 +63,7 @@ import org.agora.app.ui.events.EventDetailScreen
 import org.agora.app.ui.theme.AgoraTheme
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -55,12 +71,13 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowDialog
 
 /**
- * The entry card of the plan in the Adventsfeier, opened by its organiser: adding (a task with people in the order, a
- * name the plan has, a song with another key) and changing an entry (a duration, asking more, taking someone off,
- * leaving the order, deleting). Checked by what reaches the server. With -PscreenshotsOut=<dir> the card is also saved
- * there as pictures on a phone, light and dark.
+ * The entry sheet of the plan in the Adventsfeier, opened by its organiser: adding (a task with people in the order, a
+ * name the plan has, a song with another key) and changing an entry (a duration, another place, asking more, taking
+ * someone off, leaving the order, deleting), checked by what reaches the server, and how the sheet moves with the
+ * keyboard. With -PscreenshotsOut=<dir> it is also saved there as pictures on a phone, light and dark.
  */
 @OptIn(DelicateCoilApi::class, ExperimentalRoborazziApi::class)
 @RunWith(RobolectricTestRunner::class)
@@ -97,8 +114,15 @@ class PlanEntrySheetTest {
     @After
     fun stop() = server.close()
 
-    /** Opens the Adventsfeier's plan as Lena and taps [row] (an entry of the plan), or "Eintrag hinzufügen" for null. */
+    /** Taps [row] in the plan of the Adventsfeier (one of its entries), or "Eintrag hinzufügen" for null. */
     private fun open(row: String?) {
+        showPlan()
+        compose.onNodeWithText(row ?: "Eintrag hinzufügen").performScrollTo().performClick()
+        settle()
+    }
+
+    /** The plan of the Adventsfeier as Lena sees it. */
+    private fun showPlan() {
         val app = AppContainer(context).apply {
             api.baseUrl = server.base
             api.token = "token"
@@ -122,8 +146,6 @@ class PlanEntrySheetTest {
         settle()
         compose.onNodeWithText("Ablauf").performClick()
         settle(3)
-        compose.onNodeWithText(row ?: "Eintrag hinzufügen").performScrollTo().performClick()
-        settle()
     }
 
     private fun settle(rounds: Int = 6) = repeat(rounds) {
@@ -131,7 +153,7 @@ class PlanEntrySheetTest {
         compose.waitForIdle()
     }
 
-    /** Taps [node], scrolled into sight where it can scroll (the card's head and footer stay put). */
+    /** Taps [node], scrolled into sight where it can scroll (the sheet's button stays put). */
     private fun tap(node: SemanticsNodeInteraction) {
         runCatching { node.performScrollTo() }
         node.performClick()
@@ -152,56 +174,87 @@ class PlanEntrySheetTest {
         settle(3)
     }
 
-    /** A person or group among Wer's chips (their names also stand in the plan behind the card). */
-    private fun chip(name: String) = compose.onNode(hasText(name) and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Checkbox))
+    /** What the sheet's rows open: "Wer hilft?", "Wann?", "Tonart" (the row says its question and its answer). */
+    private fun row(question: String) = compose.onNode(hasContentDescription(question, substring = true) and hasClickAction())
 
-    /** A duration or key among the round choices. */
-    private fun choice(label: String) = compose.onNode(hasText(label) and SemanticsMatcher.keyIsDefined(SemanticsProperties.Selected))
+    /** The line a new entry is named on. */
+    private fun name() = compose.onNode(hasSetTextAction() and hasContentDescription("Name des Eintrags"))
+
+    /** A person or group to pick (their names also stand in the plan behind the sheet). */
+    private fun face(name: String) = compose.onNode(hasText(name) and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Checkbox))
+
+    /** An item of the order on the page of "Wann" (the plan behind the sheet has it too): a tap puts the entry there. */
+    private fun line(title: String) = compose.onNode(hasText(title) and SemanticsMatcher("moves the entry here") {
+        it.config.getOrNull(SemanticsActions.OnClick)?.label == "hierhin verschieben"
+    })
+
+    /** The entry in the order, which a screen reader moves with actions. */
+    private fun block() = compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.CustomActions))
+
+    private fun type(text: String) {
+        name().performTextInput(text)
+        settle(2)
+    }
+
+    private fun back() {
+        compose.runOnIdle { (ShadowDialog.getLatestDialog() as ComponentDialog).onBackPressedDispatcher.onBackPressed() }
+        settle(3)
+    }
 
     private fun JsonObject.text(key: String) = this[key]?.jsonPrimitive?.content
 
     private fun savedItems() = server.calls("PUT", program).last().json()["items"]!!.jsonArray.map { it.jsonObject }
 
-    /** On a phone the footer stays in sight while the rows unfold: a new task, a song, a task with people, an item. */
+    /** Every step on a phone, with the button in sight: a new task and a song, a task with people, an item. */
     @Test
     @Config(qualifiers = "de-w411dp-h914dp-xhdpi")
-    fun drawsTheCardOnAPhone() {
+    fun drawsTheSheetOnAPhone() {
         open(null)
         text("Hinzufügen").assertIsDisplayed()
         draw("plan-entry-new")
-        compose.onNode(hasSetTextAction() and hasContentDescription("Name des Eintrags")).performTextInput("Begrüßung")
-        settle(2)
-        tap(text("Noch offen"))
-        tap(chip("Jonas"))
-        tap(chip("Mia"))
-        tap(chip("Band"))
-        text("Hinzufügen & 2 anfragen").assertIsDisplayed()
+        type("Begrüßung")
+        tap(row("Wer hilft?"))
+        tap(face("Jonas"))
+        tap(face("Mia"))
+        tap(face("Band"))
+        text("Fertig").assertIsDisplayed()
         draw("plan-entry-who")
-        tap(text("Während des ganzen Events"))
+        tap(text("Fertig"))
+        tap(row("Wann?"))
+        draw("plan-entry-during")
         tap(text("Im Ablauf"))
-        tap(compose.onNodeWithContentDescription("Hier einfügen, 15:40"))
-        text("Hinzufügen & 2 anfragen").assertIsDisplayed()
+        tap(line("Kaffee & Plätzchen"))
+        tap(line("Krippenspiel der Kinder"))
         draw("plan-entry-when")
-        tap(text("Lied"))
-        tap(text("Stille Nacht"))
-        tap(text("Originaltonart"))
+        tap(text("Fertig"))
         text("Hinzufügen & 2 anfragen").assertIsDisplayed()
+        draw("plan-entry-ready")
+        back()
+
+        tap(text("Eintrag hinzufügen"))
+        tap(text("Lied"))
+        draw("plan-entry-songs")
+        tap(text("Stille Nacht"))
         draw("plan-entry-song")
-        tap(text("Abbrechen"))
-        settle()
+        tap(row("Tonart"))
+        draw("plan-entry-key")
+        back()
+        back()
 
         tap(text("Aufbau"))
-        tap(text("Jonas und Mia"))
-        text("Fertig").assertIsDisplayed()
         draw("plan-entry-task")
-        tap(text("Fertig"))
-        settle()
+        tap(row("Wer hilft?"))
+        draw("plan-entry-people")
+        back()
+        back()
 
         tap(text("Krippenspiel der Kinder"))
-        tap(text("15:40 – 16:05 Uhr"))
-        tap(choice("15 Min."))
+        tap(row("Wann?"))
+        repeat(2) { tap(compose.onNodeWithContentDescription("5 Minuten kürzer")) }
         text("Speichern").assertIsDisplayed()
         draw("plan-entry-item")
+        back()
+        text("Speichern").assertIsDisplayed()
         tap(compose.onNodeWithContentDescription("Eintrag löschen"))
         text("Löschen").assertIsDisplayed()
         draw("plan-entry-delete")
@@ -210,21 +263,21 @@ class PlanEntrySheetTest {
     @Test
     fun aNewTaskInTheOrderAsksItsPeopleWithOneButton() {
         open(null)
-        compose.onNode(hasSetTextAction() and hasContentDescription("Name des Eintrags")).performTextInput("Begrüßung")
-        settle(2)
-        tap(text("Noch offen"))
-        tap(chip("Jonas"))
-        tap(chip("Mia"))
-        tap(chip("Band"))
+        type("Begrüßung")
+        tap(row("Wer hilft?"))
+        tap(face("Jonas"))
+        tap(face("Mia"))
+        tap(face("Band"))
+        tap(text("Fertig"))
         text("Jonas, Mia und Band").assertExists()
-        text("Beim Hinzufügen: 2 Anfragen · Band wird eingeteilt").assertExists()
-        text("Hinzufügen & 2 anfragen").assertExists()
-        // Wann: into the order after "Tochter Zion", ten minutes by default
-        tap(text("Während des ganzen Events"))
+        // Wann: into the order at the end, ten minutes by default, then after "Tochter Zion"
+        tap(row("Wann?"))
         tap(text("Im Ablauf"))
-        tap(compose.onNodeWithContentDescription("Hier einfügen, 15:40"))
-        text("15:40 – 15:50 Uhr").assertExists()
-        text("15:40 – 15:50 · alles danach rückt 10 Min. nach hinten, Ende 17:45 Uhr").assertExists()
+        text("Ende, 10 Min. später").assertExists()
+        tap(line("Kaffee & Plätzchen"))
+        tap(line("Krippenspiel der Kinder"))
+        tap(text("Fertig"))
+        row("15:40 – 15:50 Uhr, nach „Tochter Zion“").assertExists()
         tap(text("Hinzufügen & 2 anfragen"))
         settle()
 
@@ -240,13 +293,13 @@ class PlanEntrySheetTest {
     @Test
     fun aNameThePlanHasJoinsItsTask() {
         open(null)
-        compose.onNode(hasSetTextAction() and hasContentDescription("Name des Eintrags")).performTextInput("Aufbau")
-        settle(2)
-        text("„Aufbau“ gibt es schon unter „Während des Events“ – wer hier dazukommt, wird dort ergänzt.").assertExists()
-        tap(text("Noch offen"))
+        type("Aufbau")
+        text("Gibt es schon – wer dazukommt, wird dort ergänzt.").assertExists()
+        tap(row("Wer hilft?"))
         // Jonas and Mia do the Aufbau already
-        chip("Jonas").assertDoesNotExist()
-        tap(chip("Anna"))
+        face("Jonas").assertDoesNotExist()
+        tap(face("Anna"))
+        tap(text("Fertig"))
         tap(text("Hinzufügen & anfragen"))
         settle()
 
@@ -258,51 +311,53 @@ class PlanEntrySheetTest {
     @Test
     fun aNewSongGoesToTheEndOfTheOrderWithItsKey() {
         open(null)
+        name().assertIsFocused()
         tap(text("Lied"))
+        // The search goes on where the name was written, so the keyboard stays
+        compose.onNode(hasSetTextAction()).assertIsFocused()
         tap(text("Stille Nacht"))
         text("Franz Xaver Gruber · aus dem Liederbuch").assertExists()
         // A song goes into the order at the end, with five minutes and its original key
-        text("17:35 – 17:40 Uhr").assertExists()
-        tap(text("Originaltonart"))
-        tap(compose.onNodeWithContentDescription("Tonart A"))
+        row("17:35 – 17:40 Uhr, nach „Konzert des Gospelchors“").assertExists()
+        tap(row("Tonart B"))
         text("Original: B").assertExists()
+        tap(compose.onNodeWithContentDescription("Tonart F#"))
+        // One tap and the sheet is back at the entry
+        row("Tonart F#, Original: B").assertExists()
         tap(text("Hinzufügen"))
         settle()
 
         assertEquals(0, server.calls("POST", duties).size)
         val song = savedItems().last()
-        assertEquals(listOf("", "s3", "A", "5"), listOf(song.text("title"), song.text("songId"), song.text("songKey"), song.text("minutes")))
+        assertEquals(listOf("", "s3", "F#", "5"), listOf(song.text("title"), song.text("songId"), song.text("songKey"), song.text("minutes")))
     }
 
     @Test
-    fun aKeyIsTypedEvenWhereItStartsLikeAChip() {
+    fun aSongIsFoundByItsNameUntilItIsWrittenOver() {
         open(null)
-        tap(text("Lied"))
+        type("stille")
         tap(text("Stille Nacht"))
-        tap(text("Originaltonart"))
-        val field = compose.onNode(hasSetTextAction() and hasContentDescription("Tonart"))
-        field.performTextInput("F")
-        settle(2)
-        field.performTextInput("#")
-        settle(2)
-        text("Original: B").assertExists()
+        row("Tonart B").assertExists()
+        // Written on, it is a task of that name: without a key and during the event
+        type(" singen")
+        row("Tonart").assertDoesNotExist()
+        row("Wann?, Während des ganzen Events").assertExists()
         tap(text("Hinzufügen"))
         settle()
-        assertEquals("F#", savedItems().last().text("songKey"))
+        assertEquals(listOf("Stille Nacht singen"), server.calls("POST", duties).map { it.json().text("roleName") })
+        assertEquals(0, server.calls("PUT", program).size)
     }
 
     @Test
     fun anItemSavesItsNewDurationAndKeepsItsWho() {
         open("Krippenspiel der Kinder")
-        text("Punkt im Ablauf").assertExists()
-        // Its who is only text: the card says so instead of asking anyone
-        text("Nur als Text im Ablauf – ohne Anfrage").assertExists()
-        text("Fertig").assertExists()
-        tap(text("15:40 – 16:05 Uhr"))
-        tap(choice("15 Min."))
+        // Its who is only text: the sheet says so instead of asking anyone
+        row("Wer hilft?, Kinderkirche, nur als Text, ohne Anfrage").assertExists()
+        text("Speichern").assertDoesNotExist()
+        tap(row("Wann?, 15:40 – 16:05 Uhr"))
+        repeat(2) { tap(compose.onNodeWithContentDescription("5 Minuten kürzer")) }
         // Ten minutes shorter: what follows starts earlier
-        text("15:40 – 15:55 · alles danach rückt 10 Min. nach vorne, Ende 17:25 Uhr").assertExists()
-        text("Verwerfen").assertExists()
+        text("Ende, 10 Min. früher").assertExists()
         tap(text("Speichern"))
         settle()
 
@@ -312,13 +367,72 @@ class PlanEntrySheetTest {
     }
 
     @Test
+    fun anItemIsDraggedToItsPlace() {
+        open("Krippenspiel der Kinder")
+        tap(row("Wann?"))
+        // Up past "Tochter Zion" and "Macht hoch die Tür", held a little before it is let go
+        val up = line("Tochter Zion").getUnclippedBoundsInRoot().run { bottom - top } * 2
+        block().performTouchInput {
+            down(center)
+            repeat(20) { moveBy(Offset(0f, -(up.toPx() + viewConfiguration.touchSlop) / 20)) }
+            advanceEventTime(300)
+            up()
+        }
+        settle(3)
+        tap(text("Speichern"))
+        settle()
+        assertEquals(listOf("p1", "p4", "p2", "p3", "p5", "p6", "p7"), savedItems().map { it.text("id") })
+    }
+
+    @Test
+    @Config(qualifiers = "de-w411dp-h914dp-xhdpi")
+    fun aLongOrderOpensAtTheEntryAndScrollsUnderTheDraggedBlock() {
+        val order = PROGRAMS.getValue(ADVENT.id)
+        val long = order.copy(items = order.items + (1..20).map { ProgramItem("l$it", "Beitrag $it", 5, "") })
+        server.on("GET", program) { 200 to json.encodeToString(Program.serializer(), long) }
+        open("Beitrag 18")
+        tap(row("Wann?"))
+        block().assertIsDisplayed()
+        line("Ankommen & Punsch").assertIsNotDisplayed()
+        // Up to the edge of the page and held there: the order runs back to its start
+        val page = compose.onNode(hasScrollAction() and hasAnyDescendant(SemanticsMatcher.keyIsDefined(SemanticsActions.CustomActions)))
+        val up = block().getUnclippedBoundsInRoot().top - page.getUnclippedBoundsInRoot().top
+        block().performTouchInput {
+            down(center)
+            repeat(20) { moveBy(Offset(0f, -(up.toPx() + viewConfiguration.touchSlop) / 20)) }
+        }
+        settle(3)
+        line("Ankommen & Punsch").assertIsDisplayed()
+        block().performTouchInput { up() }
+        settle(3)
+        tap(text("Speichern"))
+        settle()
+        assertEquals(listOf("l18", "p1", "p2"), savedItems().take(3).map { it.text("id") })
+    }
+
+    @Test
+    fun anItemWithATaskOfAnotherNameSaysWhatTheOrderCallsIt() {
+        open("Kaffee & Plätzchen")
+        text("Kuchenbuffet").assertExists()
+        text("Im Ablauf als „Kaffee & Plätzchen“").assertExists()
+        // In the order it goes by its own name, as a task of the whole event by the task's
+        tap(row("Wann?"))
+        block().assertTextEquals("Kaffee & Plätzchen")
+        tap(text("Ganzes Event"))
+        text("Kuchenbuffet").assertExists()
+        tap(text("Speichern"))
+        settle()
+        assertEquals(listOf("p1", "p2", "p3", "p4", "p6", "p7"), savedItems().map { it.text("id") })
+        assertEquals(0, server.calls("POST", duties).size)
+    }
+
+    @Test
     fun anExistingTaskAsksRightAway() {
         server.on("POST", "/api/events/duties/d7/assign") { 200 to "{}" }
         open("Abbau")
-        text("Aufgabe während des Events").assertExists()
         // Nobody does the Abbau yet: Wer shows the people at once, the first one fills its open place
-        tap(text("Noch offen"))
-        tap(chip("Tim"))
+        tap(row("Wer hilft?"))
+        tap(face("Tim"))
         tap(text("1 Person anfragen"))
         settle()
         val assigned = server.calls("POST", "/api/events/duties/d7/assign").map { it.json().text("targetUserId") }
@@ -328,12 +442,10 @@ class PlanEntrySheetTest {
     @Test
     fun moreAreAskedForATaskWithPeople() {
         open("Aufbau")
-        text("Jonas und Mia").assertExists()
-        text("2 zugesagt").assertExists()
-        tap(text("Jonas und Mia"))
+        tap(row("Wer hilft?, Jonas und Mia, 2 zugesagt"))
         text("Jonas Weber").assertExists()
         tap(text("Weitere anfragen"))
-        tap(chip("Anna"))
+        tap(face("Anna"))
         tap(text("1 Person anfragen"))
         settle()
         val asked = server.calls("POST", duties).map { it.json() }
@@ -344,7 +456,7 @@ class PlanEntrySheetTest {
     fun theLastPersonGoesAndTheTaskStays() {
         server.on("DELETE", "/api/events/duties/d6") { 200 to "{}" }
         open("Technik")
-        tap(text("1 angefragt"))
+        tap(row("Wer hilft?, Tim, angefragt"))
         tap(compose.onNodeWithContentDescription("Tim Becker entfernen"))
         text("Tim Becker aus „Technik“ entfernen?").assertExists()
         tap(text("Entfernen"))
@@ -357,9 +469,8 @@ class PlanEntrySheetTest {
     @Test
     fun anItemLeavesTheOrderAndStaysAsATask() {
         open("Konzert des Gospelchors")
-        tap(text("17:05 – 17:35 Uhr"))
-        tap(text("Während des Events"))
-        text("Aufgabe während des Events").assertExists()
+        tap(row("Wann?, 17:05 – 17:35 Uhr"))
+        tap(text("Ganzes Event"))
         tap(text("Speichern"))
         settle()
         assertEquals(listOf("Konzert des Gospelchors"), server.calls("POST", duties).map { it.json().text("roleName") })
@@ -370,9 +481,82 @@ class PlanEntrySheetTest {
     fun deletingAsksInTheFooter() {
         open("Andacht")
         tap(compose.onNodeWithContentDescription("Eintrag löschen"))
-        text("„Andacht“ mit allen Anfragen dafür löschen?").assertExists()
+        text("„Andacht“ löschen?").assertExists()
         tap(text("Löschen"))
         settle()
         assertEquals(listOf("p1", "p2", "p3", "p4", "p5", "p7"), savedItems().map { it.text("id") })
+    }
+
+    @Test
+    @Config(qualifiers = "de-w411dp-h914dp-xhdpi")
+    fun theSheetGoesOneWayWithTheKeyboard() = goesOneWay(FakeKeyboard(compose, 312.dp))
+
+    @Test
+    @Config(qualifiers = "de-w360dp-h640dp-xhdpi")
+    fun theSheetGoesOneWayWithTheKeyboardOnASmallPhone() = goesOneWay(FakeKeyboard(compose, 260.dp))
+
+    /** A new entry in and out of the keyboard: whatever a tap moves, the sheet's top edge never turns back on its way. */
+    private fun goesOneWay(keyboard: FakeKeyboard) {
+        showPlan()
+        text("Eintrag hinzufügen").performScrollTo()
+        settle()
+        compose.mainClock.autoAdvance = false
+        fun step(what: String, act: () -> Unit): List<Float> {
+            act()
+            val tops = List(45) {
+                keyboard.frame()
+                compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsActions.Dismiss)).fetchSemanticsNodes().firstOrNull()?.let { it.boundsInRoot.top / compose.density.density }
+            }.filterNotNull()
+            val (from, to) = tops.first() to tops.last()
+            assertTrue("$what: $tops", tops.zipWithNext().all { (a, b) -> if (to < from) b <= a + 1 else b >= a - 1 })
+            return tops
+        }
+        fun tapped(node: SemanticsNodeInteraction) = step(node.toString()) { node.performClick() }
+
+        // It opens for the name, and it is where it stays as soon as the keyboard is
+        val opening = step("opens") { text("Eintrag hinzufügen").performClick() }
+        name().assertIsFocused()
+        assertEquals(opening.last(), opening[25], 2f)
+        step("types") { name().performTextInput("Begrüßung") }
+        tapped(row("Wer hilft?"))
+        assertEquals(0, keyboard.up)
+        tapped(compose.onNode(hasSetTextAction()))
+        assertTrue(keyboard.up > 0)
+        tapped(text("Fertig"))
+        assertEquals(0, keyboard.up)
+        tapped(name())
+        step("types") { name().performTextReplacement("stille") }
+        tapped(text("Stille Nacht"))
+        assertEquals(0, keyboard.up)
+        tapped(name())
+        step("writes over the song") { name().performTextReplacement("") }
+        tapped(text("Lied"))
+        assertTrue(keyboard.up > 0)
+        tapped(text("Stille Nacht"))
+        tapped(compose.onNodeWithContentDescription("Notiz"))
+        tapped(row("Wann?"))
+        assertEquals(0, keyboard.up)
+    }
+
+    @Test
+    fun backTakesOneStepBack() {
+        open("Aufbau")
+        tap(row("Wer hilft?"))
+        tap(text("Weitere anfragen"))
+        face("Anna").assertExists()
+        // From the people to pick to those on the task, from there to the entry
+        back()
+        face("Anna").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Jonas Weber entfernen").assertExists()
+        back()
+        row("Wann?").assertExists()
+        // A question is taken back first, then the sheet closes
+        tap(compose.onNodeWithContentDescription("Eintrag löschen"))
+        text("Löschen").assertExists()
+        back()
+        text("Löschen").assertDoesNotExist()
+        row("Wann?").assertExists()
+        back()
+        row("Wann?").assertDoesNotExist()
     }
 }

@@ -96,12 +96,19 @@ import org.agora.app.ui.theme.Agora
 
 /** Brand name in the cyan → emerald gradient (`.header-left h1`, `.login-brand h2`). */
 @Composable
-fun BrandName(text: String, modifier: Modifier = Modifier, fontSize: androidx.compose.ui.unit.TextUnit = 27.sp) {
+fun BrandName(
+    text: String,
+    modifier: Modifier = Modifier,
+    fontSize: androidx.compose.ui.unit.TextUnit = 27.sp,
+    minFontSize: androidx.compose.ui.unit.TextUnit? = null
+) {
     Text(
         text,
         modifier = modifier,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
+        // With [minFontSize] a long name gets smaller until it fits (the sidebar's narrow head), only then it is cut
+        autoSize = minFontSize?.let { androidx.compose.foundation.text.TextAutoSize.StepBased(minFontSize = it, maxFontSize = fontSize, stepSize = 0.5.sp) },
         style = TextStyle(brush = Agora.colors.brandGradient, fontSize = fontSize, fontWeight = FontWeight.Bold, letterSpacing = (-0.5).sp)
     )
 }

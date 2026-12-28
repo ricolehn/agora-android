@@ -49,10 +49,22 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Logout
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
@@ -118,6 +130,10 @@ import org.agora.app.ui.auth.ChurchLogo
 import org.agora.app.ui.auth.LoginScreen
 import org.agora.app.ui.auth.ServerScreen
 import org.agora.app.ui.components.AgoraBottomBar
+import org.agora.app.ui.components.AgoraSidebar
+import org.agora.app.ui.components.LocalPageWidth
+import org.agora.app.ui.components.NavLayout
+import org.agora.app.ui.components.navLayout
 import org.agora.app.ui.components.AgoraHeader
 import org.agora.app.ui.components.AgoraSnackbar
 import org.agora.app.ui.components.BottomNavItem
@@ -139,6 +155,8 @@ import org.agora.app.ui.finance.TreasurerScreen
 import org.agora.app.ui.home.HomeScreen
 import org.agora.app.ui.mentoring.ChatScreen
 import org.agora.app.ui.mentoring.MentoringScreen
+import org.agora.app.ui.mentoring.MentoringTabRequest
+import org.agora.app.ui.mentoring.messengerFits
 import org.agora.app.ui.settings.SettingsScreen
 import org.agora.app.ui.settings.openInBrowser
 import org.agora.app.ui.theme.Agora
@@ -213,6 +231,9 @@ private fun MainShell(user: User, appName: String, deepLink: DeepLink?, snackbar
     val tabs = Tab.entries.toList()
     val tabIndex = tabs.indexOfFirst { it.route == tabOf(route) }
     val isTopLevel = tabIndex >= 0
+    // Phones: header and bottom bar; large screens: a rail or the sidebar beside the page (Sidebar.kt)
+    val layout = navLayout()
+    val large = layout != NavLayout.Bottom
     // Above the tab screens: every tab has its own bottom bar, the pill slides on from one to the next (BottomBar.kt)
     val tabBar = rememberBottomBarState(tabIndex.coerceAtLeast(0))
 
@@ -270,35 +291,84 @@ private fun MainShell(user: User, appName: String, deepLink: DeepLink?, snackbar
             MorphMenuItem(stringResource(R.string.logout), Icons.AutoMirrored.Outlined.Logout, color = Agora.colors.danger, onClick = { scope.launch { store.logout() } })
         }
     }
-    val bottomBar: @Composable () -> Unit = {
-        AgoraBottomBar(
-            items = tabs.map { tab ->
-                BottomNavItem(
-                    stringResource(tab.label), tab.icon, tab.selectedIcon,
-                    badge = when (tab) {
-                        Tab.MENTORING -> data.unreadThreads.size
-                        Tab.EVENTS -> data.dutyRequests.size
-                        else -> 0
-                    }
-                )
-            },
-            state = tabBar,
-            onSelect = { nav.navigateTab(tabs[it].route) }
+    val navItems = tabs.map { tab ->
+        BottomNavItem(
+            stringResource(tab.label), tab.icon, tab.selectedIcon,
+            badge = when (tab) {
+                Tab.MENTORING -> data.unreadThreads.size
+                Tab.EVENTS -> data.dutyRequests.size
+                else -> 0
+            }
         )
     }
+    val bottomBar: @Composable () -> Unit = {
+        AgoraBottomBar(items = navItems, state = tabBar, onSelect = { nav.openTab(tabs[it].route) })
+    }
+    // Picture of the own profile: in the header, at the sidebar's foot
+    val picture: @Composable () -> Unit = { UserAvatar(user.userId, user.fullName, 40.dp, ring = AvatarRings.of(user), glow = false) }
+    // Glass of the profile menu on large screens: it lies above the sidebar and the page and blurs both (Frost.kt)
+    val shellFrost = rememberHazeState()
 
     SharedTransitionLayout {
     CompositionLocalProvider(LocalSharedTransition provides this, LocalPictureVersions provides data.pictureVersions) {
     Scaffold(
-        // Above the bottom bar on tabs, like before
-        snackbarHost = { SnackbarHost(snackbar, Modifier.padding(bottom = if (isTopLevel) 80.dp else 0.dp)) { AgoraSnackbar(it) } },
+        // Above the bottom bar on tabs, like before; beside the sidebar on large screens
+        snackbarHost = {
+            SnackbarHost(snackbar, Modifier.padding(start = layout.width, bottom = if (isTopLevel && !large) 80.dp else 0.dp)) { AgoraSnackbar(it) }
+        },
         containerColor = MaterialTheme.colorScheme.background
     ) { _ ->
-        AgoraNavHost(nav, user) { content -> TabChrome(header, bottomBar, profileMenu, content) }
+        Box(Modifier.fillMaxSize()) {
+            // The navigation host keeps its place in every layout, so turning or resizing the window keeps the pages
+            Row(Modifier.fillMaxSize().then(if (large) Modifier.frostSource(shellFrost) else Modifier)) {
+                if (large) AgoraSidebar(
+                    layout = layout,
+                    appName = appName,
+                    items = navItems,
+                    state = tabBar,
+                    onSelect = { nav.openTab(tabs[it].route) },
+                    menu = menu,
+                    profileName = user.fullName,
+                    profileDescription = stringResource(R.string.profile_menu),
+                    logo = { ChurchLogo(36.dp) },
+                    picture = picture,
+                    offline = data.error != null
+                )
+                // The page beside it: pages slide in and out within it, and its width sets the layouts (Adaptive.kt)
+                BoxWithConstraints(
+                    Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .clipToBounds()
+                        .then(if (large) Modifier.consumeWindowInsets(PageStartInsets).windowInsetsPadding(PageEndInsets) else Modifier)
+                ) {
+                    CompositionLocalProvider(LocalPageWidth provides maxWidth.value.toInt()) {
+                        // One call for both, so a screen keeps its state when the window turns from one to the other
+                        AgoraNavHost(nav, user) { content ->
+                            TabChrome(header.takeUnless { large }, bottomBar.takeUnless { large }, if (large) NoOverlay else profileMenu, content)
+                        }
+                    }
+                }
+            }
+            if (large) CompositionLocalProvider(LocalFrost provides shellFrost) { profileMenu() }
+        }
     }
     }
     }
 }
+
+/** The side of the screen the sidebar covers (it keeps clear of the bars and a cutout there itself). */
+private val PageStartInsets: WindowInsets
+    @Composable get() = WindowInsets.systemBars.union(WindowInsets.displayCutout).only(WindowInsetsSides.Start)
+
+/** The other side: a phone held sideways can have its navigation buttons or the camera there. */
+private val PageEndInsets: WindowInsets
+    @Composable get() = WindowInsets.systemBars.union(WindowInsets.displayCutout).only(WindowInsetsSides.End)
+
+/** Large screens: a page starts this far below the status bar (web: pages start 36px from the top). */
+private val PageTop = 32.dp
+
+private val NoOverlay: @Composable () -> Unit = {}
 
 /**
  * Header and bottom bar of a tab screen. Between tabs they are one shared element, so they stay put while the
@@ -306,11 +376,13 @@ private fun MainShell(user: User, appName: String, deepLink: DeepLink?, snackbar
  * The header slides away with the content and comes back on the first scroll up (CollapsingHeader); only its
  * drawing moves, so the list keeps its layout while scrolling and runs up under the status bar.
  * [overlay] lies above all of it (the profile menu); a page opened from the tab covers it like the rest.
+ * On large screens there is neither ([header] and [bottomBar] null): the navigation is beside the page, which starts a
+ * little below the status bar and runs on under it on glass.
  */
 @Composable
 private fun TabChrome(
-    header: @Composable () -> Unit,
-    bottomBar: @Composable () -> Unit,
+    header: (@Composable () -> Unit)?,
+    bottomBar: (@Composable () -> Unit)?,
     overlay: @Composable () -> Unit,
     content: @Composable (PaddingValues) -> Unit
 ) {
@@ -318,12 +390,14 @@ private fun TabChrome(
     // Frosted glass: the page is the source, header and bottom bar blur what runs on under them (Frost.kt)
     val frost = rememberHazeState()
     ClearStatusBar(true)
+    val bars = WindowInsets.systemBars.asPaddingValues()
     CompositionLocalProvider(LocalFrost provides frost) {
       Box(Modifier.fillMaxSize()) {
+        // The same frame in both layouts (the content keeps its place and its state when the window changes)
         Scaffold(
-            modifier = Modifier.nestedScroll(headerScroll.connection),
+            modifier = if (header != null) Modifier.nestedScroll(headerScroll.connection) else Modifier,
             topBar = {
-                Box(
+                if (header != null) Box(
                     Modifier
                         .sharedChrome("header")
                         .onSizeChanged { headerScroll.limit = -it.height.toFloat() }
@@ -331,9 +405,11 @@ private fun TabChrome(
                         .frosted(frost)
                 ) { header() }
             },
-            bottomBar = { Box(Modifier.sharedChrome("bottom-bar")) { bottomBar() } },
+            bottomBar = { if (bottomBar != null) Box(Modifier.sharedChrome("bottom-bar")) { bottomBar() } },
             containerColor = Color.Transparent
-        ) { padding ->
+        ) { scaffold ->
+            val padding = if (header != null) scaffold
+                else PaddingValues(top = bars.calculateTopPadding() + PageTop, bottom = bars.calculateBottomPadding())
             Box(Modifier.fillMaxSize()) {
                 // Page colour inside the source, so the glass hides the sharp original (Frost.kt)
                 Box(Modifier.fillMaxSize().frostSource(frost).background(MaterialTheme.colorScheme.background)) { content(padding) }
@@ -350,6 +426,22 @@ private fun NavHostController.navigateTab(route: String) = navigate(route) {
     popUpTo(graph.findStartDestination().id) { saveState = true }
     launchSingleTop = true
     restoreState = true
+}
+
+/**
+ * A tab picked in the bottom bar, rail or sidebar. Large screens keep the navigation beside the pages: picked there,
+ * the tab under the page comes back, and another tab leaves the page behind instead of bringing it back on the tab's
+ * return (the tab itself keeps its state).
+ */
+private fun NavHostController.openTab(route: String) {
+    // The tab under the page: tabs replace each other above Home (navigateTab), so it is the other one in the back
+    // stack, or Home
+    val tab = TAB_ROUTES.firstOrNull { it != "home" && runCatching { getBackStackEntry(it) }.isSuccess } ?: "home"
+    if (tab != currentDestination?.route) {
+        popBackStack(tab, inclusive = false)
+        if (tab == route) return
+    }
+    navigateTab(route)
 }
 
 /** Opened from a card with the container transform (see ContainerTransform.kt). */
@@ -384,7 +476,15 @@ private fun AgoraNavHost(
     val origin = remember { ContainerOrigin() }
     // A page opened from a card carries the card's key, so it can grow out of it and shrink back into it
     val openEvent: (String) -> Unit = { id -> nav.navigate(origin.take()?.let { "event/$id?ct=$it" } ?: "event/$id") }
-    val openThread: (String) -> Unit = { id -> nav.navigate(origin.take()?.let { "chat/$id?ct=$it" } ?: "chat/$id") }
+    // Large screens open a conversation in the mentoring tab's messenger, beside the others (Messenger.kt)
+    val messenger = messengerFits()
+    val openThread: (String) -> Unit = { id ->
+        if (messenger) {
+            origin.take()
+            MentoringTabRequest.thread = id
+            nav.openTab("mentoring")
+        } else nav.navigate(origin.take()?.let { "chat/$id?ct=$it" } ?: "chat/$id")
+    }
     val ctArg = navArgument("ct") { type = NavType.StringType; nullable = true; defaultValue = null }
     CompositionLocalProvider(LocalContainerOrigin provides origin) {
     NavHost(
