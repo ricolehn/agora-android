@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
@@ -39,6 +38,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -48,11 +48,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusManager
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.paneTitle
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
@@ -64,6 +64,14 @@ private val SheetShape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
 /** Closes a sheet with its slide-down animation before removing it (close button, finished actions). */
 @OptIn(ExperimentalMaterial3Api::class)
 class SheetController internal constructor(val state: SheetState, private val close: (after: () -> Unit) -> Unit) {
+    /** The focus in the sheet, which is a window of its own: LocalFocusManager outside of it is the one of the page behind. */
+    internal var focus: FocusManager? = null
+
+    /** Ends writing in the sheet: its keyboard closes. */
+    fun clearFocus() {
+        focus?.clearFocus()
+    }
+
     fun dismiss(after: () -> Unit = {}) = close(after)
 }
 
@@ -80,26 +88,15 @@ fun rememberSheetController(onDismiss: () -> Unit): SheetController {
 }
 
 /**
- * Pull-up sheet in the Agora style (replaces the PWA's centred modals on Android): drag handle, tinted icon tile,
- * heavy title with subtitle and a round close button, a scrolling body and actions pinned to the bottom.
- * [header] false: no header row at all, the content brings its own head (a booking's details). [head]: a row of the
- * sheet's own in place of icon, title and subtitle (the plan's entry card), pinned above the body like the header and
- * followed by the close button; [title] then only names the sheet for screen readers.
+ * The pull-up sheet itself: its shape and handle, where it ends under the bars and above the keyboard, and how it moves
+ * with the finger. Everything in it comes from [content]: [AgoraSheet] puts its header, body and actions there, the
+ * plan's entry its own pages. [room]: how that keeps clear of the keyboard and the navigation bar, by default with the
+ * room they take themselves.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun AgoraSheet(
-    title: String,
-    onDismiss: () -> Unit,
-    modifier: Modifier = Modifier,
-    subtitle: String? = null,
-    icon: ImageVector? = null,
-    iconTint: Color = MaterialTheme.colorScheme.primary,
-    controller: SheetController = rememberSheetController(onDismiss),
-    actions: (@Composable RowScope.() -> Unit)? = null,
-    header: Boolean = true,
-    head: (@Composable RowScope.() -> Unit)? = null,
-    content: @Composable ColumnScope.() -> Unit
+fun SheetFrame(
+    onDismiss: () -> Unit, controller: SheetController, modifier: Modifier = Modifier, room: (@Composable Modifier.() -> Modifier)? = null, content: @Composable ColumnScope.() -> Unit
 ) {
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -119,7 +116,7 @@ fun AgoraSheet(
         // Bottom only: a full sheet ends below the status bar instead of running under it with its content padded by the
         // part of the bar it covers. That padding changed while the sheet was dragged, and with it the height of sheets
         // about as tall as the screen, which then jumped back up or, dragged by the handle, swallowed every touch
-        contentWindowInsets = { WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom) },
+        contentWindowInsets = { if (room == null) WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom) else WindowInsets() },
         // statusBarsPadding reads the bar of the sheet's own window (WindowInsets.statusBars here would be the screen's).
         // The sheet is its own window: it has to ask for the high refresh rate itself while it is dragged, otherwise
         // adaptive-refresh phones drop to a low rate and the sheet stutters behind the finger. On the modifier, which
@@ -127,17 +124,36 @@ fun AgoraSheet(
         // touches, which is what the nodes dragged along with the sheet see
         modifier = modifier.statusBarsPadding().highFrameRateWhileTouching()
     ) {
+        val focus = LocalFocusManager.current
+        SideEffect { controller.focus = focus }
         // Own layer: dragging only moves the already drawn content instead of redrawing it (and its blurred
         // soft shadows) in every frame
-        Column(Modifier.fillMaxWidth().graphicsLayer().imePadding().then(if (head != null) Modifier.semantics { paneTitle = title } else Modifier)) {
-            if (head != null) Row(
-                Modifier.fillMaxWidth().padding(start = 20.dp, end = 14.dp, top = 6.dp, bottom = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                head()
-                SheetCloseButton(controller)
-            } else if (header) Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 14.dp, top = 8.dp, bottom = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+        val layer = Modifier.fillMaxWidth().graphicsLayer()
+        Column(if (room == null) layer else layer.room(), content = content)
+    }
+}
+
+/**
+ * Pull-up sheet in the Agora style (replaces the PWA's centred modals on Android): drag handle, tinted icon tile,
+ * heavy title with subtitle and a round close button, a scrolling body and actions pinned to the bottom.
+ * [header] false: no header row at all, the content brings its own head (a booking's details).
+ */
+@Composable
+fun AgoraSheet(
+    title: String,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+    subtitle: String? = null,
+    icon: ImageVector? = null,
+    iconTint: Color = MaterialTheme.colorScheme.primary,
+    controller: SheetController = rememberSheetController(onDismiss),
+    actions: (@Composable RowScope.() -> Unit)? = null,
+    header: Boolean = true,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    SheetFrame(onDismiss, controller, modifier) {
+        if (header) {
+            Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 14.dp, top = 8.dp, bottom = 14.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (icon != null) IconTile(icon, iconTint, Modifier.padding(end = 12.dp), size = 42.dp)
                 Column(Modifier.weight(1f)) {
                     Text(title, style = MaterialTheme.typography.titleLarge, color = Agora.colors.heading, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -148,26 +164,26 @@ fun AgoraSheet(
                 }
                 SheetCloseButton(controller, Modifier.padding(start = 8.dp))
             }
-            if (header && head == null) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
-            Column(
-                Modifier
-                    .weight(1f, fill = false)
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 20.dp)
-                    .padding(top = if (head != null) 8.dp else if (header) 16.dp else 6.dp, bottom = if (actions == null) 8.dp else 16.dp)
-                    .then(if (actions == null) Modifier.navigationBarsPadding() else Modifier),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-                content = content
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+        }
+        Column(
+            Modifier
+                .weight(1f, fill = false)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .padding(top = if (header) 16.dp else 6.dp, bottom = if (actions == null) 8.dp else 16.dp)
+                .then(if (actions == null) Modifier.navigationBarsPadding() else Modifier),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            content = content
+        )
+        if (actions != null) {
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+            Row(
+                Modifier.fillMaxWidth().background(Agora.colors.surfaceAlt).navigationBarsPadding().padding(horizontal = 20.dp, vertical = 14.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                content = actions
             )
-            if (actions != null) {
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
-                Row(
-                    Modifier.fillMaxWidth().background(Agora.colors.surfaceAlt).navigationBarsPadding().padding(horizontal = 20.dp, vertical = 14.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    content = actions
-                )
-            }
         }
     }
 }
@@ -175,9 +191,9 @@ fun AgoraSheet(
 /** The round close button at the end of a sheet's head. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun SheetCloseButton(controller: SheetController, modifier: Modifier = Modifier) {
+fun SheetCloseButton(controller: SheetController, modifier: Modifier = Modifier, onClick: () -> Unit = { controller.dismiss() }) {
     Surface(
-        onClick = { controller.dismiss() },
+        onClick = onClick,
         shape = CircleShape,
         color = Agora.colors.surfaceAlt,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
@@ -200,7 +216,7 @@ fun RowScope.SheetActions(
     destructive: Boolean = false,
     confirmIcon: ImageVector? = null
 ) {
-    SecondaryButton(onClick = onCancel, modifier = Modifier.weight(1f).height(46.dp)) { Text(stringResource(R.string.cancel)) }
+    SecondaryButton(onClick = onCancel, modifier = Modifier.weight(1f).height(46.dp)) { ButtonLabel(stringResource(R.string.cancel)) }
     PrimaryButton(onClick = onConfirm, enabled = enabled && !busy, danger = destructive, modifier = Modifier.weight(1f).height(46.dp)) {
         if (busy) ButtonProgress() else ButtonLabel(confirmLabel, confirmIcon)
     }

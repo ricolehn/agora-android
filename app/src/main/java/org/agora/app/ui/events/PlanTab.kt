@@ -49,13 +49,16 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -207,6 +210,7 @@ internal fun PlanTab(event: AgoraEvent, user: User, plan: PlanState, modifier: M
             val both = itemRows.isNotEmpty() && tasks.isNotEmpty()
             // "ABLAUF" only when the tasks follow; the timeline then starts right under its clock
             if (both) PlanHeading(Icons.Outlined.Schedule, stringResource(R.string.plan_group_program), planSky(), Modifier.padding(bottom = 4.dp))
+            val startWidth = startWidth(items.maxOfOrNull { it.minutes ?: 0 } ?: 0)
             itemRows.forEachIndexed { index, (i, pair) ->
                 val (item, role) = pair
                 val song = songs.firstOrNull { it.id == item.songId }
@@ -215,6 +219,7 @@ internal fun PlanTab(event: AgoraEvent, user: User, plan: PlanState, modifier: M
                 PlanRow(
                     time = if (minutes > 0 && times[i].isNotBlank()) times[i] else "${i + 1}.",
                     minutes = minutes.takeIf { it > 0 },
+                    startWidth = startWidth,
                     timeline = TimelineEnds(fromTop = both || index > 0, toBottom = index < itemRows.lastIndex),
                     title = planItemTitle(item, songs, missingSong),
                     songKey = key.takeIf { item.songId.isNotBlank() && it.isNotBlank() },
@@ -233,7 +238,7 @@ internal fun PlanTab(event: AgoraEvent, user: User, plan: PlanState, modifier: M
             tasks.entries.forEachIndexed { index, (role, roleDuties) ->
                 if (index > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 PlanRow(
-                    time = null, minutes = null, timeline = null, title = role, songKey = null,
+                    time = null, minutes = null, startWidth = 0.dp, timeline = null, title = role, songKey = null,
                     people = roleDuties, textWho = null,
                     note = roleDuties.firstOrNull { it.notes.isNotBlank() }?.notes.orEmpty(),
                     request = answer(roleDuties),
@@ -252,9 +257,8 @@ internal fun PlanTab(event: AgoraEvent, user: User, plan: PlanState, modifier: M
 
     entry?.let { target ->
         PlanEntrySheet(
-            event = event,
+            plan = EntryPlan(event, items),
             user = user,
-            items = items,
             target = target,
             onItemsChanged = { plan.items = it },
             onDismiss = { entry = null; plan.reload() }
@@ -301,19 +305,43 @@ private data class TimelineEnds(val fromTop: Boolean, val toBottom: Boolean)
 /** The timeline of the order of service: a thin line through the times and a ring on it at every item. */
 private fun Modifier.timeline(ends: TimelineEnds, color: Color, fill: Color) = drawBehind {
     val x = if (layoutDirection == LayoutDirection.Rtl) size.width - 5.dp.toPx() else 5.dp.toPx()
-    val ring = Offset(x, 17.dp.toPx())
-    val top = if (ends.fromTop) 0f else 16.dp.toPx()
-    val bottom = if (ends.toBottom) size.height else 16.dp.toPx()
+    // Beside the middle of the start time, which is lower with a larger font
+    val ring = Offset(x, 7.7.dp.toPx() + START_LINE.toPx() / 2)
+    val top = if (ends.fromTop) 0f else ring.y - 1.dp.toPx()
+    val bottom = if (ends.toBottom) size.height else ring.y - 1.dp.toPx()
     if (bottom > top) drawLine(color.copy(alpha = 0.18f), Offset(x, top), Offset(x, bottom), strokeWidth = 2.dp.toPx())
     drawCircle(fill, radius = 5.dp.toPx(), center = ring)
     drawCircle(color, radius = 4.dp.toPx(), center = ring, style = Stroke(2.dp.toPx()))
 }
 
-/** One row of the plan: time column on the timeline (order items only), title, people right under it, note, answer buttons. */
+private val START_LINE = 18.6.sp
+
+/** When an item starts, and under it how long it takes. */
+@Composable
+private fun startStyle() = MaterialTheme.typography.labelLarge.copy(fontSize = 13.8.sp, lineHeight = START_LINE, fontWeight = FontWeight.ExtraBold, fontFeatureSettings = "tnum")
+
+@Composable
+private fun minutesStyle() = MaterialTheme.typography.labelSmall.copy(fontSize = 11.2.sp, lineHeight = 15.sp, fontWeight = FontWeight.SemiBold, fontFeatureSettings = "tnum")
+
+/** Room for both in front of the order, in the font size of the phone. [longest]: the item that takes the most minutes. */
+@Composable
+private fun startWidth(longest: Int): Dp {
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    val start = startStyle()
+    val minutes = minutesStyle()
+    val text = stringResource(R.string.plan_minutes, longest)
+    return remember(measurer, density, start, minutes, text) {
+        with(density) { maxOf(measurer.measure("00:00", start).size.width, measurer.measure(text, minutes).size.width, 46.dp.roundToPx()).toDp() }
+    }
+}
+
+/** One row of the plan: time column on the timeline (order items only, [startWidth]), title, people right under it, note, answer buttons. */
 @Composable
 private fun PlanRow(
     time: String?,
     minutes: Int?,
+    startWidth: Dp,
     timeline: TimelineEnds?,
     title: String,
     songKey: String?,
@@ -335,11 +363,9 @@ private fun PlanRow(
             .padding(vertical = 8.dp),
         verticalAlignment = Alignment.Top
     ) {
-        if (time != null) Column(Modifier.width(62.dp).padding(start = 16.dp, top = 1.dp)) {
-            Text(time, style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.8.sp, lineHeight = 18.6.sp, fontWeight = FontWeight.ExtraBold,
-                fontFeatureSettings = "tnum"), color = if (time.contains(':')) planSky() else secondary)
-            if (minutes != null) Text(stringResource(R.string.plan_minutes, minutes), maxLines = 1,
-                style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.2.sp, lineHeight = 15.sp, fontWeight = FontWeight.SemiBold), color = secondary)
+        if (time != null) Column(Modifier.padding(start = 16.dp, top = 1.dp).width(startWidth)) {
+            Text(time, style = startStyle(), color = if (time.contains(':')) planSky() else secondary, softWrap = false, overflow = TextOverflow.Visible)
+            if (minutes != null) Text(stringResource(R.string.plan_minutes, minutes), style = minutesStyle(), color = secondary, softWrap = false, overflow = TextOverflow.Visible)
         }
         Column(Modifier.weight(1f).padding(start = if (time != null) 6.dp else 0.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -364,13 +390,14 @@ private fun PlanAnswer(request: Duty, busy: Boolean, onRespond: (Duty, Boolean) 
     Column(Modifier.padding(top = 4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(stringResource(R.string.duty_you_were_asked), style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.8.sp, fontWeight = FontWeight.Bold),
             color = if (isDark()) Agora.colors.warning else Color(0xFFB45309))
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             val padding = PaddingValues(horizontal = 12.dp)
-            PrimaryButton(onClick = { onRespond(request, true) }, modifier = Modifier.height(32.dp), enabled = !busy, shape = CircleShape, contentPadding = padding) {
+            val high = Modifier.height(with(LocalDensity.current) { maxOf(32.dp, 13.sp.toDp() + 17.dp) })
+            PrimaryButton(onClick = { onRespond(request, true) }, modifier = high, enabled = !busy, shape = CircleShape, contentPadding = padding) {
                 Icon(Icons.Outlined.Check, null, Modifier.size(15.dp))
                 Text(stringResource(R.string.duty_accept), fontSize = 13.sp, maxLines = 1, modifier = Modifier.padding(start = 5.dp))
             }
-            SecondaryButton(onClick = { onRespond(request, false) }, modifier = Modifier.height(32.dp), enabled = !busy, shape = CircleShape, contentPadding = padding) {
+            SecondaryButton(onClick = { onRespond(request, false) }, modifier = high, enabled = !busy, shape = CircleShape, contentPadding = padding) {
                 Text(stringResource(R.string.duty_decline), fontSize = 13.sp, maxLines = 1)
             }
         }
@@ -458,7 +485,7 @@ internal fun PlanName(duty: Duty, user: User, short: Boolean, modifier: Modifier
         } else UserAvatar(uid, full, picture)
         Text(name, style = nameStyle(), color = if (declined) MaterialTheme.colorScheme.onSurfaceVariant else Agora.colors.heading,
             textDecoration = if (declined) TextDecoration.LineThrough else null,
-            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = if (short) 5.dp else 6.dp).widthIn(max = 140.dp))
+            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = if (short) 5.dp else 6.dp).widthIn(max = 140.dp * LocalDensity.current.fontScale))
         if (state != null) Text(state, style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.8.sp, fontWeight = FontWeight.Bold),
             color = if (declined) Agora.colors.danger else planAmber(), modifier = Modifier.padding(start = 5.dp))
     }

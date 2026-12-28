@@ -55,6 +55,7 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -315,11 +316,16 @@ fun UserAvatar(uid: String?, name: String, size: Dp = 40.dp, ring: AvatarRing? =
         val surface = MaterialTheme.colorScheme.surface
         val tint = Brush.linearGradient(listOf(Color(0xFF7C3AED).copy(alpha = 0.16f).compositeOver(surface), Agora.colors.brand.copy(alpha = 0.16f).compositeOver(surface)))
         Box(Modifier.fillMaxSize().background(tint), contentAlignment = Alignment.Center) {
+            // In proportion to the circle, also with a large font and in a small one, where they would be cut
+            val density = LocalDensity.current
             Text(
                 initials(name),
                 color = Agora.colors.heading,
                 fontWeight = FontWeight.Bold,
-                fontSize = (size.value * 0.38f).sp
+                fontSize = with(density) { (size * 0.38f).toSp() },
+                lineHeight = with(density) { (size * 0.46f).toSp() },
+                maxLines = 1,
+                softWrap = false
             )
         }
     }

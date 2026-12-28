@@ -10,16 +10,22 @@ import org.agora.app.data.model.AgoraEvent
 import org.agora.app.data.model.Candidate
 import org.agora.app.data.model.Duty
 import org.agora.app.ui.events.PlanClash
-import org.agora.app.ui.events.PlanSlotLine
+import org.agora.app.ui.events.PlanKey
+import org.agora.app.ui.events.PlanSlotItem
 import org.agora.app.ui.events.planAndList
 import org.agora.app.ui.events.planClash
 import org.agora.app.ui.events.planCommit
 import org.agora.app.ui.events.planHasStart
+import org.agora.app.ui.events.planKey
+import org.agora.app.ui.events.planKeys
+import org.agora.app.ui.events.planMatchingSongs
 import org.agora.app.ui.events.planMatchingSuggestions
+import org.agora.app.ui.events.planPlaceOf
 import org.agora.app.ui.events.planRankPeople
 import org.agora.app.ui.events.planRoleNames
 import org.agora.app.ui.events.planShortNames
 import org.agora.app.ui.events.planSlot
+import org.agora.app.ui.events.planStepMinutes
 import org.agora.app.ui.events.planSuggestions
 import org.agora.app.ui.events.planWhoName
 import org.junit.Assert.assertEquals
@@ -28,7 +34,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** The entry card of the plan apart from its drawing: the small order of "Wann", the suggestions, the chips, what saving does. */
+/** The entry sheet of the plan apart from its drawing: the order of "Wann", durations and keys, the suggestions, the people, what saving does. */
 class PlanEntryLogicTest {
     private val items = PROGRAMS.getValue(ADVENT.id).items
     private val roles = planRoleNames(ADVENT)
@@ -44,57 +50,98 @@ class PlanEntryLogicTest {
         assertEquals("15:40", slot.start)
         assertEquals("15:50", slot.end)
         assertEquals("17:45", slot.finish)
+        assertEquals(10, slot.longer)
         assertEquals("Tochter Zion", slot.after)
-        assertFalse(slot.last)
-        assertEquals(10, slot.moves)
-        // A gap before every item and one after the last; the items after the entry move by its minutes
-        assertEquals(15, slot.lines.size)
-        assertEquals(PlanSlotLine.Gap(0, false, "15:00"), slot.lines[0])
-        assertEquals(PlanSlotLine.Item("Tochter Zion", "15:35", 3, 0), slot.lines[5])
-        assertEquals(PlanSlotLine.Gap(3, true, "15:40"), slot.lines[6])
-        assertEquals(PlanSlotLine.Item("Krippenspiel der Kinder", "15:50", 5, 10), slot.lines[7])
-        assertEquals(PlanSlotLine.Item("Konzert des Gospelchors", "17:15", 8, 10), slot.lines[13])
-        assertEquals(PlanSlotLine.Gap(7, false, "17:35"), slot.lines[14])
+        // The items after the entry start later by its minutes
+        assertEquals(7, slot.others.size)
+        assertEquals(PlanSlotItem("Ankommen & Punsch", "15:00", 1), slot.others[0])
+        assertEquals(PlanSlotItem("Tochter Zion", "15:35", 3), slot.others[2])
+        assertEquals(PlanSlotItem("Krippenspiel der Kinder", "15:50", 5), slot.others[3])
+        assertEquals(PlanSlotItem("Konzert des Gospelchors", "17:15", 8), slot.others[6])
     }
 
     @Test
     fun theSlotWithoutStartTimeOrDuration() {
         val end = planSlot(items, titles, -1, "", position = Int.MAX_VALUE, minutes = 10)
         assertEquals(7, end.place)
-        assertTrue(end.last)
         assertNull(end.start)
         assertNull(end.finish)
         assertEquals("Konzert des Gospelchors", end.after)
-        assertEquals(PlanSlotLine.Item("Ankommen & Punsch", null, 1, 0), end.lines[1])
+        assertEquals(PlanSlotItem("Ankommen & Punsch", null, 1), end.others[0])
         // Without a duration nothing moves, the places after it count on
         val free = planSlot(items, titles, -1, "15:00", position = 0, minutes = 0)
         assertNull(free.after)
-        assertEquals(PlanSlotLine.Item("Ankommen & Punsch", "15:00", 2, 0), free.lines[1])
+        assertEquals(0, free.longer)
+        assertEquals(PlanSlotItem("Ankommen & Punsch", "15:00", 2), free.others[0])
         // An item without minutes keeps its place number instead of a time
         val untimed = planSlot(listOf(ProgramItem("x", "Gebet", null)), listOf("Gebet"), -1, "15:00", position = 0, minutes = 5)
-        assertEquals(PlanSlotLine.Item("Gebet", null, 2, 0), untimed.lines[1])
+        assertEquals(PlanSlotItem("Gebet", null, 2), untimed.others[0])
         assertTrue(planHasStart("9:30"))
         assertFalse(planHasStart("ganztägig"))
+        // The first entry of an empty order
+        val first = planSlot(emptyList(), emptyList(), -1, "15:00", position = Int.MAX_VALUE, minutes = 5)
+        assertEquals(listOf("15:00", "15:05", "15:05"), listOf(first.start, first.end, first.finish))
+        assertEquals(5, first.longer)
     }
 
     @Test
-    fun anItemThatChangesMovesTheOthersAgainstNow() {
+    fun anItemThatChangesMovesTheOthers() {
         // The Krippenspiel (15:40, 25 minutes) shortened to 15: everything after it starts 10 minutes earlier
         val shorter = planSlot(items, titles, 3, "15:00", position = 3, minutes = 15)
         assertEquals(listOf("15:40", "15:55", "17:25"), listOf(shorter.start, shorter.end, shorter.finish))
-        assertEquals(-10, shorter.moves)
-        assertEquals(PlanSlotLine.Item("Kaffee & Plätzchen", "15:55", 5, -10), shorter.lines[7])
-        // As it was: nothing moves
+        assertEquals(-10, shorter.longer)
+        assertEquals(PlanSlotItem("Kaffee & Plätzchen", "15:55", 5), shorter.others[3])
+        // As it was: the order ends as it did
         val same = planSlot(items, titles, 3, "15:00", position = 3, minutes = 25)
-        assertEquals(0, same.moves)
-        assertTrue(same.lines.filterIsInstance<PlanSlotLine.Item>().all { it.shift == 0 })
+        assertEquals(0, same.longer)
+        assertEquals("16:05", same.others[3].time)
         // To the end: what it leaves moves up by its minutes, and nothing comes after it
         val last = planSlot(items, titles, 3, "15:00", position = Int.MAX_VALUE, minutes = 25)
-        assertTrue(last.last)
-        assertNull(last.moves)
-        assertEquals("17:35", last.finish)
+        assertEquals(6, last.place)
+        assertEquals(listOf("17:10", "17:35", "17:35"), listOf(last.start, last.end, last.finish))
         assertEquals("Konzert des Gospelchors", last.after)
-        assertEquals(listOf(0, 0, 0, -25, -25, -25), last.lines.filterIsInstance<PlanSlotLine.Item>().map { it.shift })
+        assertEquals(listOf("15:00", "15:30", "15:35", "15:40", "16:25", "16:40"), last.others.map { it.time })
+    }
+
+    @Test
+    fun aTappedItemMakesRoomForTheEntry() {
+        // The entry is third (place 2) of five: an item before it moves down, one after it moves up
+        assertEquals(0, planPlaceOf(0, place = 2))
+        assertEquals(1, planPlaceOf(1, place = 2))
+        assertEquals(3, planPlaceOf(2, place = 2))
+        assertEquals(4, planPlaceOf(3, place = 2))
+    }
+
+    @Test
+    fun durationsStepInFives() {
+        assertEquals(listOf(5, 10, 10, 600), listOf(0, 5, 7, 598).map { planStepMinutes(it, up = true) })
+        assertEquals(listOf(0, 0, 0, 5, 5, 595), listOf(0, 3, 5, 7, 10, 600).map { planStepMinutes(it, up = false) })
+        assertEquals(600, planStepMinutes(600, up = true))
+    }
+
+    @Test
+    fun keysAreNamedAsInTheSongbook() {
+        // German songbooks: B is B flat and H is B natural; English ones write Bb
+        assertEquals(planKey("B"), planKey("Bb"))
+        assertEquals(planKey("C#"), planKey("Db"))
+        assertEquals(PlanKey(11, minor = true), planKey(" Hm "))
+        assertEquals(listOf(null, null, null, null), listOf("", "Es", "c", "Am7").map { planKey(it) })
+        // Every key the sheet offers is one the server takes, each once
+        val offered = planKeys(minor = false, emptyList()) + planKeys(minor = true, emptyList())
+        assertEquals(24, offered.map { planKey(it) }.distinct().size)
+        assertTrue(offered.all { Regex("^[A-H](#|b)?m?$").matches(it) })
+        // A key the song has already keeps its spelling
+        assertEquals(listOf("C", "Db", "D"), planKeys(minor = false, listOf("Db", "Am")).take(3))
+        assertEquals("Bb", planKeys(minor = false, listOf("", "Bb"))[10])
+    }
+
+    @Test
+    fun songsMatchWhatIsTyped() {
+        val book = listOf(PlanSong("a", "Du bist der Weg", "", ""), PlanSong("b", "Der Mond ist aufgegangen", "", ""), PlanSong("c", "Weg des Friedens", "", ""))
+        assertEquals(emptyList<String>(), planMatchingSongs(book, "d").map { it.id })
+        assertEquals(listOf("b", "a"), planMatchingSongs(book, "der").map { it.id })
+        assertEquals(listOf("c", "a"), planMatchingSongs(book, " weg ").map { it.id })
+        assertEquals(1, planMatchingSongs(book, "weg", limit = 1).size)
     }
 
     @Test
