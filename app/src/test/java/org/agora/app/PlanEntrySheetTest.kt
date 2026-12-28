@@ -146,6 +146,10 @@ class PlanEntrySheetTest {
     /** Taps [row] in the plan of the Adventsfeier (one of its entries), or "Eintrag hinzufügen" for null. */
     private fun open(row: String?) {
         showPlan()
+        openAgain(row)
+    }
+
+    private fun openAgain(row: String?) {
         val entry = hasText(row ?: "Eintrag hinzufügen")
         compose.onNode(hasScrollToNodeAction()).performScrollToNode(entry)
         // Not with a finger: on a low screen the bars of the event lie over the end of the plan
@@ -195,6 +199,9 @@ class PlanEntrySheetTest {
         server.on("PUT", program) { 200 to server.calls("PUT", program).last().body }
         server.on("GET", program) { 200 to server.calls("PUT", program).last().body }
     }
+
+    /** The tasks of the Adventsfeier change behind the sheet, as with a live update; the order comes afresh with them. */
+    private fun plan(change: (List<Duty>) -> List<Duty>) = store.updateData { data -> data.copy(events = data.events.map { if (it.id == ADVENT.id) it.copy(duties = change(it.duties)) else it }) }
 
     private fun settle(rounds: Int = 6) = repeat(rounds) {
         Thread.sleep(150)
@@ -360,7 +367,17 @@ class PlanEntrySheetTest {
         tap(compose.onNodeWithContentDescription("Eintrag löschen"))
         text("Löschen").assertIsDisplayed()
         draw("plan-entry-delete")
+        back()
+        back()
+
+        tap(text("Macht hoch die Tür"))
+        tap(compose.onNodeWithContentDescription("Eintrag löschen"))
+        assertWhole(*wholeQuestion())
+        draw("plan-entry-delete-song")
     }
+
+    /** All of the question whether a song goes, with who stays all the same. */
+    private fun wholeQuestion() = arrayOf(text("„Macht hoch die Tür“ löschen?"), text("Wer dabei ist, bleibt für „Tochter Zion“ dabei."), text("Abbrechen"), text("Löschen"))
 
     @Test
     fun aNewTaskInTheOrderAsksItsPeopleWithOneButton() {
@@ -640,6 +657,11 @@ class PlanEntrySheetTest {
         number().performImeAction()
         repeat(45) { keyboard.frame() }
         assertWhole(text("Wann?"), text("Im Ablauf"), block(), shorter(), number(), longer(), text("Fertig"))
+        repeat(2) { back() }
+
+        openAgain("Macht hoch die Tür")
+        tap(compose.onNodeWithContentDescription("Eintrag löschen"))
+        assertWhole(*wholeQuestion())
     }
 
     /** With the largest font a phone has, labels get smaller and a name takes more lines instead of losing something. */
@@ -664,6 +686,12 @@ class PlanEntrySheetTest {
         tap(row("Wer hilft?"))
         tap(compose.onNodeWithContentDescription("Jonas Weber entfernen"))
         assertFits("Abbrechen", "Entfernen")
+        repeat(3) { back() }
+
+        openAgain("Macht hoch die Tür")
+        tap(compose.onNodeWithContentDescription("Eintrag löschen"))
+        assertWhole(*wholeQuestion())
+        assertFits("Abbrechen", "Löschen")
     }
 
     /** "15:00" and under it "120 Min.", each in one line, whatever the font size; also the initials in their small circles, the headings and the bar under the plan. */
@@ -761,6 +789,63 @@ class PlanEntrySheetTest {
         assertEquals(listOf("p1", "p2", "p3", "p4", "p5", "p7"), savedItems().map { it.text("id") })
     }
 
+    /** Two songs are on the task "Lobpreis" with the band: the one that is deleted goes alone, and the band goes with the last. */
+    @Test
+    fun deletingTakesOnlyTheEntryThatWasTapped() {
+        val band = "/api/events/duties/d4"
+        server.on("DELETE", band) { 200 to "{}" }
+        open("Macht hoch die Tür")
+        keepTheOrder()
+        tap(compose.onNodeWithContentDescription("Eintrag löschen"))
+        text("„Macht hoch die Tür“ löschen?").assertExists()
+        text("Wer dabei ist, bleibt für „Tochter Zion“ dabei.").assertExists()
+        tap(text("Löschen"))
+        settle()
+        assertEquals(listOf("p1", "p3", "p4", "p5", "p6", "p7"), savedItems().map { it.text("id") })
+        assertEquals(0, server.calls("DELETE", band).size)
+
+        tap(text("Tochter Zion"))
+        tap(compose.onNodeWithContentDescription("Eintrag löschen"))
+        text("„Tochter Zion“ mit allen Anfragen dafür löschen?").assertExists()
+        tap(text("Löschen"))
+        settle()
+        assertEquals(listOf("p1", "p4", "p5", "p6", "p7"), savedItems().map { it.text("id") })
+        assertEquals(1, server.calls("DELETE", band).size)
+    }
+
+    /** The question names the song at once, also when the songbook the sheet loads for itself does not arrive. */
+    @Test
+    fun aSongHasItsNameWithoutTheSongbook() {
+        showPlan()
+        server.on("GET", "/api/songs") { 500 to "{}" }
+        openAgain("Macht hoch die Tür")
+        text("Macht hoch die Tür · aus dem Liederbuch").assertExists()
+        tap(compose.onNodeWithContentDescription("Eintrag löschen"))
+        text("„Macht hoch die Tür“ löschen?").assertExists()
+    }
+
+    /** Someone else takes the tapped song out of the order while its sheet is open: the other song of its task does not take its place there. */
+    @Test
+    fun anEntryThatIsGoneIsNotTakenForAnother() {
+        val band = "/api/events/duties/d4"
+        server.on("DELETE", band) { 200 to "{}" }
+        open("Macht hoch die Tür")
+        val order = PROGRAMS.getValue(ADVENT.id)
+        server.on("GET", program) { 200 to json.encodeToString(Program.serializer(), order.copy(items = order.items.filter { it.id != "p2" })) }
+        plan { duties -> duties.filter { it.id != "d7" } }
+        settle()
+        // The plan behind the sheet has only the other song by now
+        text("Macht hoch die Tür").assertDoesNotExist()
+        text("Macht hoch die Tür · aus dem Liederbuch").assertExists()
+        tap(compose.onNodeWithContentDescription("Eintrag löschen"))
+        text("„Macht hoch die Tür“ löschen?").assertExists()
+        tap(text("Löschen"))
+        settle()
+        assertNull(said())
+        assertEquals(0, server.calls("PUT", program).size)
+        assertEquals(0, server.calls("DELETE", band).size)
+    }
+
     /** What is saved is in the plan before the sheet is gone: it goes as it was sent, its button busy. When it is not saved it stays. */
     @Test
     fun theSheetClosesAsItWasSent() {
@@ -799,6 +884,12 @@ class PlanEntrySheetTest {
         row("Wann?").performTouchInput { down(center); cancel() }
         closes("Löschen") { row("Wann?").performClick(); tapped.countDown() }
         assertEquals(listOf("Ankommen & Punsch", "", "", "Krippenspiel der Kinder", "Kaffee & Plätzchen", "Begrüßung"), savedItems().map { it.text("title") })
+
+        tap(text("Macht hoch die Tür"))
+        tap(compose.onNodeWithContentDescription("Eintrag löschen"))
+        assertTrue("Wer dabei ist, bleibt für „Tochter Zion“ dabei." in said()!!)
+        closes("Löschen")
+        assertEquals(listOf("", "s2"), savedItems().take(2).map { it.text("songId") })
     }
 
     /** On the way from one state of the sheet to the next it says nothing that belongs to neither, and what goes is whole until it is gone. */
@@ -836,7 +927,6 @@ class PlanEntrySheetTest {
 
         // Tim is asked for an item that names its people only as text: it becomes a task that has Tim on it
         keepTheOrder()
-        fun plan(change: (List<Duty>) -> List<Duty>) = store.updateData { data -> data.copy(events = data.events.map { if (it.id == ADVENT.id) it.copy(duties = change(it.duties)) else it }) }
         server.on("POST", duties) {
             if (server.calls("POST", duties).last().json().text("targetUserId") == "u-tim")
                 plan { it + Duty(id = "d8", event = ADVENT.id, roleName = "Krippenspiel der Kinder", requestedUser = "u-tim", requestedUserName = "Tim Becker", status = "requested") }

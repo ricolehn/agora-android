@@ -257,7 +257,7 @@ internal fun PlanTab(event: AgoraEvent, user: User, plan: PlanState, modifier: M
 
     entry?.let { target ->
         PlanEntrySheet(
-            plan = EntryPlan(event, items),
+            plan = EntryPlan(event, items, songs),
             user = user,
             target = target,
             onItemsChanged = { plan.items = it },

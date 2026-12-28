@@ -15,6 +15,8 @@ import org.agora.app.ui.events.PlanSlotItem
 import org.agora.app.ui.events.planAndList
 import org.agora.app.ui.events.planClash
 import org.agora.app.ui.events.planCommit
+import org.agora.app.ui.events.planDelete
+import org.agora.app.ui.events.planEntryItem
 import org.agora.app.ui.events.planHasStart
 import org.agora.app.ui.events.planKey
 import org.agora.app.ui.events.planKeys
@@ -34,7 +36,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** The entry sheet of the plan apart from its drawing: the order of "Wann", durations and keys, the suggestions, the people, what saving does. */
+/** The entry sheet of the plan apart from its drawing: the order of "Wann", durations and keys, the suggestions, the people, what saving and deleting do. */
 class PlanEntryLogicTest {
     private val items = PROGRAMS.getValue(ADVENT.id).items
     private val roles = planRoleNames(ADVENT)
@@ -233,7 +235,7 @@ class PlanEntryLogicTest {
         }
     }
 
-    private fun edit(id: String?, role: String?, inProgram: Boolean, position: Int, minutes: Int?, key: String = "", note: String = ""): org.agora.app.ui.events.PlanCommit {
+    private fun edit(id: String?, role: String?, inProgram: Boolean, position: Int, minutes: Int?, key: String = "", note: String = "", items: List<ProgramItem> = this.items): org.agora.app.ui.events.PlanCommit {
         val item = items.firstOrNull { it.id == id }
         val entry = role ?: item!!.title
         return planCommit(items, roles, songs, missing, item = item, role = role, editing = true, entry = entry, song = null,
@@ -262,7 +264,49 @@ class PlanEntryLogicTest {
         // Another key for Tochter Zion, a note
         val song = edit("p3", "Lobpreis", inProgram = true, position = 2, minutes = 5, key = " A ", note = " Zweite Strophe solo ").program!![2]
         assertEquals(items[2].copy(songKey = "A", note = "Zweite Strophe solo"), song)
+        // An item that only has the name of a task during the event is on another task: it stays where it is when that one moves into the order
+        edit(null, "Aufbau", inProgram = true, position = 0, minutes = 10, items = items + namesake).let {
+            assertEquals(listOf(ProgramItem(title = "Aufbau", minutes = 10, who = "Aufbau")) + items + namesake, it.program)
+        }
         // Nothing changed: the order stays as it is
         assertNull(edit("p1", "Punschstand", inProgram = true, position = 0, minutes = 30).program)
+    }
+
+    /** An item called like the task "Aufbau", which Tim does with the "Technik". */
+    private val namesake = ProgramItem("p8", "Aufbau", 10, "Technik")
+
+    @Test
+    fun anEntryIsTheOneThatWasTapped() {
+        fun entry(id: String?, role: String?, items: List<ProgramItem> = this.items) = planEntryItem(items, roles, songs, missing, id, role)?.id
+        assertEquals("p3", entry("p3", "Lobpreis"))
+        // Gone meanwhile: the other song of its task is another entry
+        assertNull(entry("p2", "Lobpreis", items.filter { it.id != "p2" }))
+        // A task during the event has no item until it moves into the order
+        assertNull(entry(null, "Aufbau"))
+        assertEquals("p9", entry(null, "Aufbau", items + namesake + ProgramItem("p9", "Aufbau", 10, "Aufbau")))
+        assertNull(entry(null, "Aufbau", items + namesake))
+        assertNull(entry(null, null))
+    }
+
+    @Test
+    fun deletingAnEntryLeavesTheOthersTheirPeople() {
+        fun delete(id: String?, role: String?, items: List<ProgramItem> = this.items) = planDelete(items, roles, songs, missing, items.firstOrNull { it.id == id }, role)
+        // One of two songs: the other one stays, and with it whoever is on their task
+        val one = delete("p2", "Lobpreis")
+        assertEquals(items.filter { it.id != "p2" }, one.program)
+        assertEquals(listOf("p3"), one.sharing.map { it.id })
+        // The last one takes the task along
+        val last = delete("p3", "Lobpreis", one.program!!)
+        assertEquals(items.filter { it.id != "p2" && it.id != "p3" }, last.program)
+        assertEquals(emptyList<ProgramItem>(), last.sharing)
+        // The task's own item goes before the songs that point to it, too
+        val own = ProgramItem("p0", "Lobpreis", 20, "")
+        assertEquals(listOf("p2", "p3"), delete("p0", "Lobpreis", listOf(own) + items).sharing.map { it.id })
+        // An item without a task, and a task without a place in the order
+        assertEquals(items.dropLast(1) to emptyList<ProgramItem>(), delete("p7", null).let { it.program to it.sharing })
+        assertEquals(null to emptyList<ProgramItem>(), delete(null, "Aufbau").let { it.program to it.sharing })
+        // An item that only has the task's name does not go with it, and does not keep it either
+        assertEquals(null to emptyList<ProgramItem>(), delete(null, "Aufbau", items + namesake).let { it.program to it.sharing })
+        assertEquals(items to emptyList<ProgramItem>(), delete("p8", "Technik", items + namesake).let { it.program to it.sharing })
     }
 }
