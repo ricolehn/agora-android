@@ -196,10 +196,11 @@ internal fun PlanEntrySheet(
     val entryName = if (editing) role ?: itemTitle else song?.title ?: name.trim()
     // What an existing entry is called in the order, where its task has a name of its own ("Lobpreis" for a song)
     val orderName = itemTitle.takeIf { editing && it.isNotBlank() && !planSameName(it, entryName) }
-    val clash = if (editing) PlanClash.None else planClash(items, roles, songList, missingSong, entryName, inProgram)
-    // The entry's own item leaves its place for the one chosen (also the item a new entry stands for)
-    val moving = item ?: if (editing) null else planLinkedItem(items, roles, songList, missingSong, entryName)
-    val slot = planSlot(items, items.map { planItemTitle(it, songList, missingSong) }, moving?.let { items.indexOf(it) } ?: -1,
+    // What the plan has under the name of a new entry already, and what adding it does there
+    val known = planKnown(items, roles, songList, missingSong, if (editing) "" else entryName)
+    val clash = planClash(known, inProgram)
+    // The entry's own item leaves its place for the one chosen
+    val slot = planSlot(items, items.map { planItemTitle(it, songList, missingSong) }, item?.let { items.indexOf(it) } ?: -1,
         event.startTime, position, minutes?.takeIf { inProgram } ?: 0)
     val origKey = song?.key.orEmpty().trim()
     val shownKey = key.trim().ifBlank { origKey }
@@ -208,7 +209,7 @@ internal fun PlanEntrySheet(
             shownKey != initial.key.ifBlank { origKey } || note.trim() != initial.note))
 
     // Who is on the entry's task already: the people of an existing entry, or of the task a new name joins
-    val taskName = if (editing) role else roles.firstOrNull { planSameName(it, entryName) }
+    val taskName = if (editing) role else known.task
     val people = event.duties.filter { d -> taskName != null && planSameName(d.roleName, taskName) && d.planHasAssignee() }
     // What deleting the entry does: the question says it, and "Löschen" does it
     val deletion = planDelete(items, roles, songList, missingSong, item, role)
@@ -281,6 +282,15 @@ internal fun PlanEntrySheet(
         }
     )
 
+    // Where the order has the name of a new entry, unless it is called the same there: the songs of the band's task
+    fun whereItIs(): String? {
+        val titles = known.places.map { planItemTitle(it, songList, missingSong) }.distinct()
+        if (titles.all { planSameName(it, entryName) }) return null
+        if (titles.size > 2) return resources.getString(R.string.plan_when_with_many, known.places.size)
+        val names = planAndList(titles.map { resources.getString(R.string.plan_quoted, it) }) { a, b -> resources.getString(R.string.plan_and_list, a, b) }
+        return resources.getString(R.string.plan_when_with, names)
+    }
+
     // Existing entry without a task yet: the item's title becomes its task (and the item points to it)
     suspend fun ensureRole(): String? {
         role?.let { return it }
@@ -333,8 +343,8 @@ internal fun PlanEntrySheet(
         val commit = planCommit(items, roles, songList, missingSong, item = null, role = null, editing = false, entry = entryName, song = song,
             inProgram = inProgram, position = slot.place, minutes = minutes, key = key, note = note, asking = asked.isNotEmpty())
         val head = when {
-            clash == PlanClash.JoinsTask -> resources.getString(R.string.plan_added_to, commit.roleName)
-            inProgram -> resources.getString(R.string.plan_added_order, entryName)
+            clash == PlanClash.JoinsTask && asked.isNotEmpty() -> resources.getString(R.string.plan_added_to, commit.roleName)
+            inProgram || known.places.isNotEmpty() -> resources.getString(R.string.plan_added_order, entryName)
             else -> resources.getString(R.string.plan_added_during, entryName)
         }
         send((listOf(head) + sentTexts(asked.count { !it.group }, asked.filter { it.group })).joinToString(" · ")) {
@@ -430,10 +440,9 @@ internal fun PlanEntrySheet(
                         })
                         QuietLine(when (clash) {
                             PlanClash.None -> null
-                            PlanClash.JoinsTask -> stringResource(R.string.plan_merge_during)
+                            PlanClash.JoinsTask -> stringResource(R.string.plan_merge_join)
                             PlanClash.TaskIntoOrder -> stringResource(R.string.plan_merge_into_order)
-                            PlanClash.MovesInOrder -> stringResource(R.string.plan_merge_move)
-                            PlanClash.LeavesOrder -> stringResource(R.string.plan_merge_out)
+                            PlanClash.OnceMore -> stringResource(if (people.isEmpty()) R.string.plan_merge_again else R.string.plan_merge_again_all)
                         })
                         val suggesting = naming || name.isBlank()
                         if (!editing) AnimatedVisibility(suggesting, enter = unfold, exit = foldUp) {
@@ -470,11 +479,11 @@ internal fun PlanEntrySheet(
                         EntryRow(
                             Icons.Outlined.Schedule, stringResource(R.string.plan_when_question),
                             when {
-                                !inProgram -> stringResource(R.string.plan_when_whole)
+                                !inProgram -> stringResource(if (known.places.isEmpty()) R.string.plan_when_whole else R.string.plan_when_as_is)
                                 timed -> stringResource(R.string.plan_when_range, slot.start.orEmpty(), slot.end.orEmpty())
                                 else -> stringResource(R.string.plan_when_place, slot.place + 1)
                             },
-                            if (!inProgram) null else listOfNotNull(
+                            if (!inProgram) whereItIs() else listOfNotNull(
                                 slot.after?.let { stringResource(R.string.plan_when_after, it) } ?: stringResource(R.string.plan_when_first),
                                 when { timed -> null; slot.minutes > 0 -> stringResource(R.string.plan_minutes, slot.minutes); else -> stringResource(R.string.plan_no_duration) }
                             ).joinToString(" · "),
@@ -498,7 +507,8 @@ internal fun PlanEntrySheet(
                     candidates, rememberLast(data.events, live), rememberLast(people, live), rememberLast(picks.toList(), live),
                     rememberLast(textWho, live)?.let { stringResource(R.string.plan_who_text, it) }, ::back, ::togglePick
                 )
-                EntryPage.When -> WhenPage(slot, (orderName.takeIf { inProgram } ?: entryName).ifBlank { stringResource(R.string.plan_new_entry) }, inProgram, isSong, ::back,
+                EntryPage.When -> WhenPage(slot, (orderName.takeIf { inProgram } ?: entryName).ifBlank { stringResource(R.string.plan_new_entry) }, inProgram, isSong,
+                    at = known.places.map { items.indexOf(it) }.toSet(), ::back,
                     onInProgram = { inProgram = it; whenTouched = true }, onPlace = { position = it; inProgram = true; whenTouched = true },
                     onMinutes = { minutes = it.takeIf { m -> m > 0 }; whenTouched = true })
                 EntryPage.Key -> KeyPage(shownKey, origKey, ::back) { key = it; open(EntryPage.Entry) }
@@ -577,22 +587,27 @@ private fun PagesOverFoot(height: Dp?, pages: @Composable () -> Unit, foot: @Com
     }
 }
 
-/** "Wann": in the order, at the place and with the duration set right there, or during the whole event ([PlanOrder] shows both). */
+/**
+ * "Wann": in the order, at the place and with the duration set right there, or during the whole event ([PlanOrder] shows
+ * both). A new entry whose name the order has already is there ([at]) without a place of its own.
+ */
 @Composable
 private fun WhenPage(
-    slot: PlanSlot, title: String, inProgram: Boolean, isSong: Boolean, onBack: () -> Unit, onInProgram: (Boolean) -> Unit, onPlace: (Int) -> Unit, onMinutes: (Int) -> Unit
+    slot: PlanSlot, title: String, inProgram: Boolean, isSong: Boolean, at: Set<Int>, onBack: () -> Unit, onInProgram: (Boolean) -> Unit, onPlace: (Int) -> Unit, onMinutes: (Int) -> Unit
 ) {
     val question = stringResource(R.string.plan_when_question)
+    val known = at.isNotEmpty()
     Column(Modifier.fillMaxWidth().semantics { paneTitle = question }) {
         PageHead(question, onBack)
         AnimatedVisibility(!isTight(), enter = unfold, exit = foldUp) {
             PillTabs(
-                listOf(stringResource(R.string.plan_in_program) to null, stringResource(R.string.plan_whole_event) to null),
+                listOf(stringResource(R.string.plan_in_program) to null, stringResource(if (known) R.string.plan_as_is else R.string.plan_whole_event) to null),
                 selected = if (inProgram) 0 else 1, onSelect = { onInProgram(it == 0) }, modifier = Modifier.padding(horizontal = 20.dp)
             )
         }
         PlanOrder(
-            slot, title, whole = !inProgram, stringResource(if (isSong) R.string.plan_during_song else R.string.plan_during_text), onPlace, onMinutes, Modifier.weight(1f, fill = false)
+            slot, title, whole = !inProgram, stringResource(when { known -> R.string.plan_during_known; isSong -> R.string.plan_during_song; else -> R.string.plan_during_text }),
+            at, onPlace, onMinutes, Modifier.weight(1f, fill = false)
         )
     }
 }

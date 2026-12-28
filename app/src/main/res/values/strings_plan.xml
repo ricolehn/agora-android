@@ -11,6 +11,7 @@
     <string name="plan_ask_more">Ask more</string>
     <string name="plan_in_program">In the order</string>
     <string name="plan_whole_event">Whole event</string>
+    <string name="plan_as_is">As it is</string>
     <string name="plan_key">Key</string>
     <string name="plan_note_ph">Add a note</string>
     <string name="plan_open_short">open</string>
@@ -35,10 +36,10 @@
     <string name="plan_save_failed">The order of service could not be saved</string>
 
     <!-- The sheet of an entry, new or existing: its name, then rows that open a page of their own (Wer, Wann, Tonart), and the note -->
-    <string name="plan_merge_during">Already there – whoever you add joins it.</string>
+    <string name="plan_merge_join">Already there – whoever you add joins it.</string>
     <string name="plan_merge_into_order">Already there as a task – moves into the order with everyone on it.</string>
-    <string name="plan_merge_move">Already in the order – moves to the new place.</string>
-    <string name="plan_merge_out">Already in the order – becomes a task for the whole event instead.</string>
+    <string name="plan_merge_again">Already in the order – comes in once more.</string>
+    <string name="plan_merge_again_all">Already in the order – comes in once more, with everyone on it.</string>
     <string name="plan_who_question">Who’s helping?</string>
     <string name="plan_when_question">When?</string>
     <string name="plan_song_choose">Choose a song</string>
@@ -53,6 +54,7 @@
     <string name="plan_nobody_found">Nobody found</string>
     <string name="plan_everyone_on">Everyone is already on it</string>
     <string name="plan_and_list">%1$s and %2$s</string>
+    <string name="plan_quoted">“%1$s”</string>
     <string name="plan_who_text">The order says “%1$s”, but only as text. Whoever you pick here gets a request.</string>
     <string name="plan_who_text_sub">text only, no request</string>
     <string name="plan_state_confirmed">confirmed</string>
@@ -86,11 +88,15 @@
     <string name="plan_duration_field">Duration in minutes</string>
     <string name="plan_during_text">No set time, for the whole event.</string>
     <string name="plan_during_song">Without a place in the order, the song becomes a task for the whole event, without a time or key.</string>
+    <string name="plan_during_known">Whoever you add helps where it already is in the order.</string>
     <string name="plan_when_range">%1$s – %2$s</string>
     <string name="plan_when_place">No. %1$d in the order</string>
     <string name="plan_when_whole">During the whole event</string>
+    <string name="plan_when_as_is">As it is in the order</string>
     <string name="plan_when_first">at the very start</string>
     <string name="plan_when_after">after “%1$s”</string>
+    <string name="plan_when_with">with %1$s</string>
+    <string name="plan_when_with_many">with %1$d entries</string>
     <string name="plan_no_duration">no duration</string>
 
     <string name="plan_key_original_is">Original: %1$s</string>

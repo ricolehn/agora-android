@@ -118,6 +118,7 @@ class PlanEntrySheetTest {
     /** How much larger than the phone's font the plan is shown (its sheet has the phone's). */
     private var larger by mutableFloatStateOf(1f)
     private lateinit var store: AppStore
+    private val snackbar = SnackbarHostState()
     private val server = FakeServer()
     private val json = Json { encodeDefaults = true }
     private val duties = "/api/events/${ADVENT.id}/duties"
@@ -173,7 +174,7 @@ class PlanEntrySheetTest {
         store.updateData { it.copy(loaded = true, events = EventSamples.EVENTS, groups = EventSamples.GROUPS) }
         compose.setContent {
             AgoraTheme(theme) {
-                ProvideAppLocals(app, SnackbarHostState()) {
+                ProvideAppLocals(app, snackbar) {
                     val density = LocalDensity.current
                     CompositionLocalProvider(LocalPictureVersions provides emptyMap(), LocalDensity provides Density(density.density, density.fontScale * larger)) {
                         EventDetailScreen(ADVENT.id, LENA, onBack = {}, onEdit = {})
@@ -216,6 +217,9 @@ class PlanEntrySheetTest {
     }
 
     private fun text(text: String) = compose.onNodeWithText(text)
+
+    /** What the app says once something is done. */
+    private fun message() = snackbar.currentSnackbarData?.visuals?.message
 
     /** Saves the whole screen as [name] and [name]-dark with -PscreenshotsOut. */
     private fun draw(name: String) {
@@ -350,6 +354,18 @@ class PlanEntrySheetTest {
         back()
         back()
 
+        tap(text("Eintrag hinzufügen"))
+        type("Lobpreis")
+        text("Hinzufügen").assertIsDisplayed()
+        draw("plan-entry-known")
+        tap(row("Wann?"))
+        draw("plan-entry-known-when")
+        tap(line("Krippenspiel der Kinder"))
+        tap(text("Fertig"))
+        text("Hinzufügen").assertIsDisplayed()
+        draw("plan-entry-known-again")
+        back()
+
         tap(text("Aufbau"))
         draw("plan-entry-task")
         tap(row("Wer hilft?"))
@@ -425,6 +441,89 @@ class PlanEntrySheetTest {
         val asked = server.calls("POST", duties).map { it.json() }
         assertEquals(listOf("Aufbau" to "u-anna"), asked.map { it.text("roleName") to it.text("targetUserId") })
         assertEquals(0, server.calls("PUT", program).size)
+        assertEquals("Zu „Aufbau“ hinzugefügt · Anfrage gesendet", message())
+    }
+
+    /** "Lobpreis" is the task of two songs: one more for the band is asked for it, and both songs stay where they are. */
+    @Test
+    fun aNameInTheOrderIsJoinedWhereItIs() {
+        open(null)
+        type("Lobpreis")
+        text("Gibt es schon – wer dazukommt, wird dort ergänzt.").assertExists()
+        row("Wann?, Wie bisher im Ablauf, bei „Macht hoch die Tür“ und „Tochter Zion“").assertExists()
+        tap(row("Wer hilft?"))
+        face("Band").assertDoesNotExist()
+        tap(face("Anna"))
+        tap(text("Fertig"))
+        tap(text("Hinzufügen & anfragen"))
+        settle()
+
+        val asked = server.calls("POST", duties).map { it.json() }
+        assertEquals(listOf("Lobpreis" to "u-anna"), asked.map { it.text("roleName") to it.text("targetUserId") })
+        assertEquals(0, server.calls("PUT", program).size)
+        assertEquals("Zu „Lobpreis“ hinzugefügt · Anfrage gesendet", message())
+    }
+
+    /** Given a place it comes into the order once more, with the band on it, and nothing else moves. */
+    @Test
+    fun aNameInTheOrderWithAPlaceComesInOnceMore() {
+        open(null)
+        keepTheOrder()
+        type("Lobpreis")
+        tap(row("Wann?"))
+        text("Wie bisher").assertExists()
+        text("Wer dazukommt, hilft dort, wo es schon im Ablauf steht.").assertExists()
+        tap(line("Krippenspiel der Kinder"))
+        tap(text("Fertig"))
+        row("Wann?, 15:40 – 15:50 Uhr, nach „Tochter Zion“").assertExists()
+        text("Steht schon im Ablauf – kommt mit allen, die dabei sind, noch einmal dazu.").assertExists()
+        tap(text("Hinzufügen"))
+        settle()
+
+        val items = savedItems()
+        assertEquals(listOf("p1", "p2", "p3", "", "p4", "p5", "p6", "p7"), items.map { it.text("id").orEmpty() })
+        assertEquals(listOf("Lobpreis", "Lobpreis", "10"), listOf(items[3].text("title"), items[3].text("who"), items[3].text("minutes")))
+        assertEquals(listOf("5", "5"), listOf(items[1].text("minutes"), items[2].text("minutes")))
+        assertEquals(0, server.calls("POST", duties).size)
+        assertEquals("„Lobpreis“ steht im Ablauf", message())
+
+        // The band has three entries now: too many for the row to name them all
+        openAgain(null)
+        type("Lobpreis")
+        row("Wann?, Wie bisher im Ablauf, bei 3 Einträgen").assertExists()
+    }
+
+    /** The same song again at the end: the first one stays where it is, in its key and with its minutes. */
+    @Test
+    fun aSongInTheOrderCanBeSungAgain() {
+        open(null)
+        tap(text("Lied"))
+        tap(compose.onNode(hasText("Tochter Zion") and hasAnyAncestor(isDialog())))
+        text("Steht schon im Ablauf – kommt mit allen, die dabei sind, noch einmal dazu.").assertExists()
+        tap(text("Hinzufügen"))
+        settle()
+
+        val items = savedItems()
+        assertEquals(listOf("p1", "p2", "p3", "p4", "p5", "p6", "p7", ""), items.map { it.text("id").orEmpty() })
+        // The band is on their task, so it plays the second time as well
+        assertEquals(listOf("s2", "Lobpreis", "5"), listOf(items.last().text("songId"), items.last().text("who"), items.last().text("minutes")))
+        assertEquals(0, server.calls("POST", duties).size)
+    }
+
+    /** With nobody picked and no place of its own there is nothing to add to an item of that name. */
+    @Test
+    fun aNameInTheOrderAloneChangesNothing() {
+        open(null)
+        type("Andacht")
+        text("Gibt es schon – wer dazukommt, wird dort ergänzt.").assertExists()
+        compose.onNode(hasContentDescription("Wann?, Wie bisher im Ablauf") and hasClickAction()).assertExists()
+        tap(text("Hinzufügen"))
+        settle()
+
+        assertNull(said())
+        assertEquals(0, server.calls("PUT", program).size)
+        assertEquals(0, server.calls("POST", duties).size)
+        assertEquals("„Andacht“ steht im Ablauf", message())
     }
 
     @Test

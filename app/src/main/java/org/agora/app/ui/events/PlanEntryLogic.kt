@@ -184,38 +184,40 @@ internal fun planAndList(names: List<String>, pair: (String, String) -> String):
     else -> pair(names.dropLast(1).joinToString(", "), names.last())
 }
 
-/** How a new entry meets what the plan already has under its name (the sheet says what adding it does). */
+/**
+ * What the plan already has under the name of a new entry: the [task] whoever is picked joins (null: none so far) and the
+ * [places] of the order where its people are. A song or an item is known by its title too, and stands for the task it is on.
+ */
+internal data class PlanKnown(val task: String?, val places: List<ProgramItem>)
+
+internal fun planKnown(items: List<ProgramItem>, roles: List<String>, songs: List<PlanSong>, missingSong: String, entry: String): PlanKnown {
+    if (entry.isBlank()) return PlanKnown(null, emptyList())
+    fun taskOf(item: ProgramItem, roles: List<String>) = planItemTask(item, roles, songs, missingSong)
+    val task = roles.firstOrNull { planSameName(it, entry) }
+        ?: items.filter { planSameName(planItemTitle(it, songs, missingSong), entry) }.firstNotNullOfOrNull { taskOf(it, roles) }
+    // Without a task so far, whoever is asked shows wherever the order has the name
+    val all = if (task == null) roles + entry else roles
+    return PlanKnown(task, items.filter { taskOf(it, all) == (task ?: entry) })
+}
+
+/** How a new entry meets what the plan already has under its name (the sheet says what adding it does). Nothing in the order moves for it. */
 internal enum class PlanClash {
     None,
 
-    /** A task during the event has the name: whoever is picked joins it. */
+    /** Whoever is picked joins what has the name, wherever it is. */
     JoinsTask,
 
     /** A task during the event has the name and the entry goes into the order: the task moves there. */
     TaskIntoOrder,
 
-    /** An item of the order has the name (or its task): it moves to the chosen place. */
-    MovesInOrder,
-
-    /** An item of the order has the name and the entry is during the event: the item leaves the order. */
-    LeavesOrder
+    /** The order has the name and the entry goes there too: it comes in once more, for the same people. */
+    OnceMore
 }
 
-/** The item of the order that a new entry named [entry] stands for (by its task or its title), if there is one. */
-internal fun planLinkedItem(items: List<ProgramItem>, roles: List<String>, songs: List<PlanSong>, missingSong: String, entry: String): ProgramItem? {
-    if (entry.isBlank()) return null
-    val roleName = roles.firstOrNull { planSameName(it, entry) } ?: entry
-    return items.firstOrNull { planItemTask(it, listOf(roleName), songs, missingSong) != null }
-}
-
-internal fun planClash(items: List<ProgramItem>, roles: List<String>, songs: List<PlanSong>, missingSong: String, entry: String, inProgram: Boolean): PlanClash {
-    if (entry.isBlank()) return PlanClash.None
-    val linked = planLinkedItem(items, roles, songs, missingSong, entry)
-    return when {
-        linked != null -> if (inProgram) PlanClash.MovesInOrder else PlanClash.LeavesOrder
-        roles.any { planSameName(it, entry) } -> if (inProgram) PlanClash.TaskIntoOrder else PlanClash.JoinsTask
-        else -> PlanClash.None
-    }
+internal fun planClash(known: PlanKnown, inProgram: Boolean): PlanClash = when {
+    known.places.isNotEmpty() -> if (inProgram) PlanClash.OnceMore else PlanClash.JoinsTask
+    known.task != null -> if (inProgram) PlanClash.TaskIntoOrder else PlanClash.JoinsTask
+    else -> PlanClash.None
 }
 
 /**
@@ -236,9 +238,9 @@ internal fun planEntryItem(items: List<ProgramItem>, roles: List<String>, songs:
 internal data class PlanCommit(val roleName: String, val hasTask: Boolean, val emptyTask: Boolean, val program: List<ProgramItem>?)
 
 /**
- * Saving a new entry or an existing one ([editing]: [item] of the order and/or its task [role]), as the plan entry did
- * before the sheet had rows: the entry is the task of its name, an item already standing for it is updated and moved to
- * [position] (or taken out of the order), a new one is added there. [asking]: people are asked with it.
+ * Saving a new entry or an existing one ([editing]: [item] of the order and/or its task [role]). The item of an existing
+ * entry is updated and moved to [position], or leaves the order. A new entry only ever adds: an item of its own at
+ * [position], or people to the task it names (see [planKnown]). [asking]: people are asked with it.
  */
 internal fun planCommit(
     items: List<ProgramItem>,
@@ -257,30 +259,25 @@ internal fun planCommit(
     note: String,
     asking: Boolean
 ): PlanCommit {
-    val roleName = role ?: roles.firstOrNull { planSameName(it, entry) } ?: entry
+    val known = if (editing) null else planKnown(items, roles, songs, missingSong, entry)
+    val roleName = role ?: known?.task ?: roles.firstOrNull { planSameName(it, entry) } ?: entry
     val hasTask = roles.any { planSameName(it, roleName) }
     // An item whose "who" is plain text keeps it: an empty task under its title would take the text's place in its row
     val textWho = item != null && role == null && item.who.isNotBlank()
-    val emptyTask = !asking && !hasTask && (!inProgram || (editing && !textWho))
-    val linked = if (editing) item else items.firstOrNull { planItemTask(it, listOf(roleName), songs, missingSong) != null }
-    val duration = minutes?.coerceIn(0, PLAN_MINUTES_MAX)
-    var next = items
+    val open = if (known != null) !inProgram && known.places.isEmpty() else !inProgram || !textWho
+    val emptyTask = open && !asking && !hasTask
+    val next = items.filter { it.id != item?.id }.toMutableList()
     if (inProgram) {
-        val songKey = when {
-            song != null -> key.trim()
-            item != null -> if (item.songId.isNotBlank()) key.trim() else ""
-            else -> linked?.songKey.orEmpty()
-        }
+        val duration = minutes?.coerceIn(0, PLAN_MINUTES_MAX)
         val text = note.trim().take(PLAN_NOTE_MAX)
-        // A new entry that finds its item keeps the item's note unless it brings one
-        val updated = linked?.copy(minutes = duration, note = if (item == null && text.isEmpty()) linked.note else text, songKey = songKey) ?: ProgramItem(
+        val songKey = if (song != null || item?.songId?.isNotBlank() == true) key.trim() else ""
+        val placed = item?.copy(minutes = duration, note = text, songKey = songKey) ?: ProgramItem(
             title = if (song != null) "" else entry,
             who = if (asking || hasTask || editing) roleName else "",
             songId = song?.id.orEmpty(), minutes = duration, note = text, songKey = songKey
         )
-        val rest = if (linked == null) items else items.filter { it.id != linked.id }
-        next = rest.toMutableList().apply { add(position.coerceIn(0, size), updated) }
-    } else if (linked != null) next = items.filter { it.id != linked.id }
+        next.add(position.coerceIn(0, next.size), placed)
+    }
     return PlanCommit(roleName, hasTask, emptyTask, next.takeIf { it != items })
 }
 

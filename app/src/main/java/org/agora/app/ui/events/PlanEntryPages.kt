@@ -367,7 +367,7 @@ internal fun EntryRow(icon: ImageVector, question: String, answer: String?, sub:
                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = if (answer != null) FontWeight.Medium else FontWeight.Normal, fontFeatureSettings = "tnum"),
                 color = if (answer != null) Agora.colors.heading else quiet
             )
-            if (sub != null) Text(sub, style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp, lineHeight = 18.sp), color = quiet, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if (sub != null) Text(sub, style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp, lineHeight = 18.sp), color = quiet, maxLines = 3, overflow = TextOverflow.Ellipsis)
         }
         trailing()
     }
