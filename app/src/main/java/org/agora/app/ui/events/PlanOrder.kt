@@ -346,7 +346,8 @@ private fun EntryBlock(
     val lift by animateFloatAsState(if (lifted) 1f else 0f, spring(stiffness = Spring.StiffnessMedium), label = "lift")
     val placed by animateFloatAsState(if (wholeText == null) 1f else 0f, label = "placed")
     // Without minutes it has no time, only its place. Emptied for a new number it keeps the time until that is typed
-    val time = slot.start.takeIf { slot.minutes > 0 || typing } ?: "${slot.place + 1}."
+    val time = rememberLast(slot.start.takeIf { slot.minutes > 0 || typing } ?: "${slot.place + 1}.", live = wholeText == null)
+    val minutes = rememberLast(slot.minutes, live = wholeText == null)
     val earlier = stringResource(R.string.plan_move_earlier)
     val later = stringResource(R.string.plan_move_later)
     Row(
@@ -377,7 +378,7 @@ private fun EntryBlock(
             )
             AnimatedContent(wholeText, transitionSpec = { fadeIn(tween(180, delayMillis = 80)) togetherWith fadeOut(tween(80)) using SizeTransform(clip = false) }, label = "duration") { text ->
                 Box(Modifier.fillMaxWidth().heightIn(min = 44.dp)) {
-                    if (text == null) MinutesStepper(slot.minutes, onMinutes)
+                    if (text == null) MinutesStepper(minutes, onMinutes)
                     else Text(text, style = MaterialTheme.typography.bodyMedium, color = scheme.onPrimaryContainer.copy(alpha = 0.8f), modifier = Modifier.padding(top = 3.dp, bottom = 6.dp))
                 }
             }

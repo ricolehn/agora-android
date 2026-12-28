@@ -257,9 +257,8 @@ internal fun PlanTab(event: AgoraEvent, user: User, plan: PlanState, modifier: M
 
     entry?.let { target ->
         PlanEntrySheet(
-            event = event,
+            plan = EntryPlan(event, items),
             user = user,
-            items = items,
             target = target,
             onItemsChanged = { plan.items = it },
             onDismiss = { entry = null; plan.reload() }

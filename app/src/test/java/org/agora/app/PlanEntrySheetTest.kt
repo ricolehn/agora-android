@@ -16,11 +16,13 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
@@ -28,9 +30,11 @@ import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.isPopup
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -63,6 +67,7 @@ import org.agora.app.EventSamples.ADVENT
 import org.agora.app.EventSamples.LENA
 import org.agora.app.EventSamples.PROGRAMS
 import org.agora.app.EventSamples.SONGS
+import org.agora.app.data.AppStore
 import org.agora.app.data.PlanSong
 import org.agora.app.data.local.ThemeMode
 import org.agora.app.data.PlanSongs
@@ -70,6 +75,7 @@ import org.agora.app.data.Program
 import org.agora.app.data.ProgramItem
 import org.agora.app.data.model.Candidate
 import org.agora.app.data.model.Candidates
+import org.agora.app.data.model.Duty
 import org.agora.app.ui.components.LocalPictureVersions
 import org.agora.app.ui.components.ProvideAppLocals
 import org.agora.app.ui.events.EventDetailScreen
@@ -78,6 +84,7 @@ import org.agora.app.ui.theme.AgoraTheme
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -88,13 +95,15 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowDialog
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /**
  * The entry sheet of the plan in the Adventsfeier, opened by its organiser: adding (a task with people in the order, a
  * name the plan has, a song with another key) and changing an entry (a duration, another place, asking more, taking
  * someone off, leaving the order, deleting), checked by what reaches the server, how the sheet moves with the keyboard,
- * and that nothing of it is cut meanwhile, on a small phone, with a large font or held sideways either. With
- * -PscreenshotsOut=<dir> it is also saved there as pictures on a phone, light and dark.
+ * that nothing of it is cut meanwhile, on a small phone, with a large font or held sideways either, and that what leaves
+ * does not change on its way out. With -PscreenshotsOut=<dir> it is also saved there as pictures on a phone, light and dark.
  */
 @OptIn(DelicateCoilApi::class, ExperimentalRoborazziApi::class)
 @RunWith(RobolectricTestRunner::class)
@@ -108,6 +117,7 @@ class PlanEntrySheetTest {
     private var theme by mutableStateOf(ThemeMode.LIGHT)
     /** How much larger than the phone's font the plan is shown (its sheet has the phone's). */
     private var larger by mutableFloatStateOf(1f)
+    private lateinit var store: AppStore
     private val server = FakeServer()
     private val json = Json { encodeDefaults = true }
     private val duties = "/api/events/${ADVENT.id}/duties"
@@ -155,7 +165,8 @@ class PlanEntrySheetTest {
                 add(coil3.decode.BitmapFactoryDecoder.Factory())
             }.allowHardware(false).build()
         }
-        app.store.updateData { it.copy(loaded = true, events = EventSamples.EVENTS, groups = EventSamples.GROUPS) }
+        store = app.store
+        store.updateData { it.copy(loaded = true, events = EventSamples.EVENTS, groups = EventSamples.GROUPS) }
         compose.setContent {
             AgoraTheme(theme) {
                 ProvideAppLocals(app, SnackbarHostState()) {
@@ -177,6 +188,12 @@ class PlanEntrySheetTest {
         val order = PROGRAMS.getValue(ADVENT.id)
         val long = order.copy(items = order.items + (1..20).map { ProgramItem("l$it", "Beitrag $it", 5, "") })
         server.on("GET", program) { 200 to json.encodeToString(Program.serializer(), long) }
+    }
+
+    /** The server keeps the order it is sent and answers with it. */
+    private fun keepTheOrder() {
+        server.on("PUT", program) { 200 to server.calls("PUT", program).last().body }
+        server.on("GET", program) { 200 to server.calls("PUT", program).last().body }
     }
 
     private fun settle(rounds: Int = 6) = repeat(rounds) {
@@ -249,15 +266,42 @@ class PlanEntrySheetTest {
 
     private fun textOf(node: SemanticsNode) = mutableListOf<TextLayoutResult>().also { node.config[SemanticsActions.GetTextLayoutResult].action!!(it) }.first()
 
+    /** Everything the sheet says, from top to bottom, with a tick for who is picked and [WAITS] for a button at work; null without a sheet. */
+    private fun said(): List<String>? {
+        if (compose.onAllNodes(isDialog()).fetchSemanticsNodes().isEmpty()) return null
+        return compose.onAllNodes(hasAnyAncestor(isDialog()), useUnmergedTree = true).fetchSemanticsNodes().flatMap { node ->
+            val texts = node.config.getOrNull(SemanticsProperties.Text).orEmpty() + listOfNotNull(node.config.getOrNull(SemanticsProperties.EditableText))
+            texts.map { it.text } + listOfNotNull(
+                "✓".takeIf { node.config.getOrNull(SemanticsProperties.ToggleableState) == ToggleableState.On }, WAITS.takeIf { SemanticsProperties.ProgressBarRangeInfo in node.config }
+            )
+        }
+    }
+
+    /** What the sheet says after [act], frame by frame until it is gone, [frames] at the most. */
+    private fun film(frames: Int, act: () -> Unit): List<List<String>> {
+        compose.mainClock.autoAdvance = false
+        act()
+        val film = generateSequence {
+            Thread.sleep(4)
+            compose.mainClock.advanceTimeByFrame()
+            said()
+        }.take(frames).toList()
+        compose.mainClock.autoAdvance = true
+        settle(3)
+        return film
+    }
+
     private fun type(text: String) {
         name().performTextInput(text)
         settle(2)
     }
 
     private fun back() {
-        compose.runOnIdle { (ShadowDialog.getLatestDialog() as ComponentDialog).onBackPressedDispatcher.onBackPressed() }
+        goBack()
         settle(3)
     }
+
+    private fun goBack() = compose.runOnIdle { (ShadowDialog.getLatestDialog() as ComponentDialog).onBackPressedDispatcher.onBackPressed() }
 
     private fun JsonObject.text(key: String) = this[key]?.jsonPrimitive?.content
 
@@ -717,6 +761,101 @@ class PlanEntrySheetTest {
         assertEquals(listOf("p1", "p2", "p3", "p4", "p5", "p7"), savedItems().map { it.text("id") })
     }
 
+    /** What is saved is in the plan before the sheet is gone: it goes as it was sent, its button busy. When it is not saved it stays. */
+    @Test
+    fun theSheetClosesAsItWasSent() {
+        fun closes(button: String, meanwhile: () -> Unit = {}) {
+            val sent = said()!!.map { if (it == button) WAITS else it }
+            val film = film(300) {
+                text(button).performClick()
+                repeat(2) { compose.mainClock.advanceTimeByFrame() }
+                meanwhile()
+            }
+            assertNull(button, said())
+            film.dropWhile { button in it }.forEach { assertEquals(sent, it) }
+        }
+        server.on("PUT", program) { 500 to "{}" }
+        open(null)
+        type("Begrüßung")
+        tap(row("Wann?"))
+        tap(text("Im Ablauf"))
+        tap(text("Fertig"))
+        tap(text("Hinzufügen"))
+        settle()
+        text("Hinzufügen").assertIsEnabled()
+        keepTheOrder()
+        closes("Hinzufügen")
+
+        tap(text("Konzert des Gospelchors"))
+        tap(row("Wann?"))
+        tap(text("Ganzes Event"))
+        closes("Speichern")
+
+        tap(text("Andacht"))
+        tap(compose.onNodeWithContentDescription("Eintrag löschen"))
+        // While it is deleted, a tap on the rest of the sheet does not take the question back any more
+        val tapped = CountDownLatch(1)
+        server.on("PUT", program) { tapped.await(10, TimeUnit.SECONDS); 200 to server.calls("PUT", program).last().body }
+        row("Wann?").performTouchInput { down(center); cancel() }
+        closes("Löschen") { row("Wann?").performClick(); tapped.countDown() }
+        assertEquals(listOf("Ankommen & Punsch", "", "", "Krippenspiel der Kinder", "Kaffee & Plätzchen", "Begrüßung"), savedItems().map { it.text("title") })
+    }
+
+    /** On the way from one state of the sheet to the next it says nothing that belongs to neither, and what goes is whole until it is gone. */
+    @Test
+    fun whatLeavesStaysAsItWas() {
+        fun List<String>.part(first: String, last: String) = (indexOf(first) to indexOf(last)).let { (from, to) -> if (from in 0..to) subList(from, to + 1) else null }
+        // The names that are offered, the page with the people to pick and the one with those on the entry
+        val wholes = listOf("Lied" to "Wer hilft?", "Wer hilft?" to "Frauenkreis", "Wer hilft?" to "Weitere anfragen")
+        fun turns(button: String? = null, act: () -> Unit = { text(button!!).performClick() }) {
+            val before = said()!!
+            val film = film(45, act)
+            film.forEach { now -> assertEquals(emptyList<String>(), now.filter { it !in before && it !in film.last() && it != WAITS }) }
+            film.dropWhile { WAITS !in it }.forEach { assertFalse(button, button in it) }
+            wholes.forEach { (first, last) ->
+                val whole = before.part(first, last) ?: return@forEach
+                film.mapNotNull { it.part(first, last) }.forEach { assertEquals(whole, it) }
+            }
+        }
+        open(null)
+        // A song out of two that are offered, its key once it is written over, and a task that is offered
+        type("acht")
+        assertEquals(listOf("Lied", "Macht hoch die Tür", "Stille Nacht", "Wer hilft?"), said()!!.part("Lied", "Wer hilft?"))
+        turns("Stille Nacht")
+        row("Tonart B").assertExists()
+        turns { name().performTextInput(" singen") }
+        name().performTextReplacement("Schl")
+        settle(2)
+        turns("Schlüsseldienst")
+        // The minutes
+        tap(row("Wann?"))
+        tap(text("Im Ablauf"))
+        turns("Ganzes Event")
+        back()
+        back()
+
+        // Tim is asked for an item that names its people only as text: it becomes a task that has Tim on it
+        keepTheOrder()
+        fun plan(change: (List<Duty>) -> List<Duty>) = store.updateData { data -> data.copy(events = data.events.map { if (it.id == ADVENT.id) it.copy(duties = change(it.duties)) else it }) }
+        server.on("POST", duties) {
+            if (server.calls("POST", duties).last().json().text("targetUserId") == "u-tim")
+                plan { it + Duty(id = "d8", event = ADVENT.id, roleName = "Krippenspiel der Kinder", requestedUser = "u-tim", requestedUserName = "Tim Becker", status = "requested") }
+            200 to "{}"
+        }
+        server.on("DELETE", "/api/events/duties/d8") { plan { duties -> duties.filter { it.id != "d8" } }; 200 to "{}" }
+        tap(text("Krippenspiel der Kinder"))
+        tap(row("Wer hilft?"))
+        tap(face("Tim"))
+        turns("1 Person anfragen")
+        // Back without asking who was picked, and then nobody is on it any more
+        tap(text("Weitere anfragen"))
+        tap(face("Anna"))
+        turns { goBack() }
+        tap(compose.onNodeWithContentDescription("Tim Becker entfernen"))
+        turns("Entfernen")
+        row("Wer hilft?").assertExists()
+    }
+
     @Test
     @Config(qualifiers = "de-w411dp-h914dp-xhdpi")
     fun theSheetGoesOneWayWithTheKeyboard() = goesOneWay(FakeKeyboard(compose, 312.dp))
@@ -802,5 +941,10 @@ class PlanEntrySheetTest {
         row("Wann?").assertExists()
         back()
         row("Wann?").assertDoesNotExist()
+    }
+
+    private companion object {
+        /** In what the sheet says: a button at work. */
+        const val WAITS = "…"
     }
 }

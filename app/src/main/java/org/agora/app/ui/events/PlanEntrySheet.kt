@@ -37,6 +37,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
@@ -122,6 +123,9 @@ private sealed interface PlanFoot {
     }
 }
 
+/** The plan an entry stands in: the event with its tasks, and the order of service. */
+internal data class EntryPlan(val event: AgoraEvent, val items: List<ProgramItem>)
+
 /** Where an existing entry stood when the sheet opened: "Speichern" shows once it differs from it. */
 private data class PlanDraft(val inProgram: Boolean, val position: Int, val minutes: Int, val key: String, val note: String) : java.io.Serializable
 
@@ -135,9 +139,8 @@ private data class PlanDraft(val inProgram: Boolean, val position: Int, val minu
  */
 @Composable
 internal fun PlanEntrySheet(
-    event: AgoraEvent,
+    plan: EntryPlan,
     user: User,
-    items: List<ProgramItem>,
     target: PlanEntryTarget,
     onItemsChanged: (List<ProgramItem>) -> Unit,
     onDismiss: () -> Unit
@@ -156,6 +159,10 @@ internal fun PlanEntrySheet(
     LaunchedEffect(Unit) { songs = runCatching { container.repo.planSongs() }.getOrDefault(emptyList()) }
     LaunchedEffect(Unit) { candidates = runCatching { container.repo.candidates() }.getOrDefault(Candidates()) }
     val songList = songs.orEmpty()
+    // What closes the sheet changes the plan before it is gone: it keeps to the plan it was sent from, and its button stays busy
+    var closing by remember { mutableStateOf(false) }
+    val (event, items) = rememberLast(plan, live = !closing)
+    val busy by remember(runner) { derivedStateOf { runner.busy || closing } }
 
     val editing = !target.new
     val item = target.itemId?.let { id -> items.firstOrNull { it.id == id } }
@@ -303,6 +310,17 @@ internal fun PlanEntrySheet(
         }
     }
 
+    // Sends what closes the sheet, once: it goes when the plan is loaded anew, and stays when something went wrong
+    fun send(message: String, change: suspend () -> Unit) {
+        if (busy) return
+        closing = true
+        runner.run(message, onError = { closing = false }) {
+            change()
+            refresh()
+            sheet.dismiss()
+        }
+    }
+
     fun add() {
         if (isSong && song == null) { scope.launch { snackbar.showSnackbar(resources.getString(R.string.plan_song_missing)) }; return }
         if (entryName.isBlank()) { scope.launch { snackbar.showSnackbar(resources.getString(R.string.plan_name_missing)) }; return }
@@ -315,13 +333,11 @@ internal fun PlanEntrySheet(
             inProgram -> resources.getString(R.string.plan_added_order, entryName)
             else -> resources.getString(R.string.plan_added_during, entryName)
         }
-        runner.run((listOf(head) + sentTexts(asked.count { !it.group }, asked.filter { it.group })).joinToString(" · ")) {
+        send((listOf(head) + sentTexts(asked.count { !it.group }, asked.filter { it.group })).joinToString(" · ")) {
             // People are asked through the duty roster (requests, reminders, apps)
             asked.forEach { container.repo.addDuty(event.id, commit.roleName, "", it.userId, it.groupId) }
             if (commit.emptyTask) container.repo.addEmptyTask(event.id, commit.roleName)
             commit.program?.let { onItemsChanged(container.repo.saveProgram(event.id, it).items) }
-            refresh()
-            sheet.dismiss()
         }
     }
 
@@ -329,23 +345,19 @@ internal fun PlanEntrySheet(
         keyboard.close()
         val commit = planCommit(items, roles, songList, missingSong, item = item, role = role, editing = true, entry = entryName, song = null,
             inProgram = inProgram, position = slot.place, minutes = minutes, key = key, note = note, asking = false)
-        runner.run(resources.getString(R.string.plan_saved)) {
+        send(resources.getString(R.string.plan_saved)) {
             // A task without a moment always stays on the roster (also when it leaves the order)
             if (commit.emptyTask) container.repo.addEmptyTask(event.id, commit.roleName)
             commit.program?.let { onItemsChanged(container.repo.saveProgram(event.id, it).items) }
-            refresh()
-            sheet.dismiss()
         }
     }
 
     fun confirmed(action: PlanConfirm) = when (action) {
-        PlanConfirm.Delete -> runner.run(resources.getString(R.string.plan_deleted)) {
+        PlanConfirm.Delete -> send(resources.getString(R.string.plan_deleted)) {
             val r = role
             event.duties.filter { r != null && planSameName(it.roleName, r) }.forEach { container.repo.deleteDuty(it.id) }
             val next = items.filter { it.id != item?.id && !(r != null && planItemTask(it, listOf(r), songList, missingSong) != null) }
             if (next.size != items.size) onItemsChanged(container.repo.saveProgram(event.id, next).items)
-            refresh()
-            sheet.dismiss()
         }
         is PlanConfirm.Remove -> runner.run(resources.getString(R.string.plan_person_removed, action.duty.planWhoName().ifBlank { resources.getString(R.string.person) })) {
             val last = people.size == 1
@@ -375,7 +387,7 @@ internal fun PlanEntrySheet(
                 awaitFirstDown(pass = PointerEventPass.Initial).consume()
                 val up = waitForUpOrCancellation(PointerEventPass.Initial) ?: return@awaitEachGesture
                 up.consume()
-                if (!runner.busy) confirm = null
+                if (!busy) confirm = null
             }
         }
         val foot = when {
@@ -388,6 +400,8 @@ internal fun PlanEntrySheet(
             else -> PlanFoot.Done
         }
         PagesOverFoot(foot.height, pages = { EntryPages(page, parent, ::back, rest) { shown ->
+            // While people are asked or taken off, and once it turns away, a page with people stays as it is
+            val live = page == shown && !busy
             when (shown) {
                 EntryPage.Entry -> ClearOfEdges(rememberScrollState()) { scroll ->
                     val title = if (editing) entryName else stringResource(R.string.plan_new_entry)
@@ -395,7 +409,7 @@ internal fun PlanEntrySheet(
                         Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 14.dp)) {
                             if (editing) Text(entryName, style = MaterialTheme.typography.headlineMedium, color = Agora.colors.heading, modifier = Modifier.weight(1f).semantics { heading() })
                             else NameField(name, ::rename, nameFocus, { naming = it }, Modifier.weight(1f))
-                            if (editing) IconButton(onClick = { keyboard.close(); confirm = PlanConfirm.Delete }, enabled = !runner.busy, modifier = Modifier.padding(start = 8.dp).size(36.dp)) {
+                            if (editing) IconButton(onClick = { keyboard.close(); confirm = PlanConfirm.Delete }, enabled = !busy, modifier = Modifier.padding(start = 8.dp).size(36.dp)) {
                                 Icon(Icons.Outlined.DeleteOutline, stringResource(R.string.plan_delete_entry), Modifier.size(21.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                             SheetCloseButton(sheet, Modifier.padding(start = 8.dp)) {
@@ -418,13 +432,14 @@ internal fun PlanEntrySheet(
                             PlanClash.MovesInOrder -> stringResource(R.string.plan_merge_move)
                             PlanClash.LeavesOrder -> stringResource(R.string.plan_merge_out)
                         })
-                        if (!editing) AnimatedVisibility(naming || name.isBlank(), enter = unfold, exit = foldUp) {
+                        val suggesting = naming || name.isBlank()
+                        if (!editing) AnimatedVisibility(suggesting, enter = unfold, exit = foldUp) {
                             val pool = remember(data.eventSettings, data.events, roles, items, songList) {
                                 planSuggestions(data.eventSettings.defaultDuties, data.events, roles + items.map { planItemTitle(it, songList, missingSong) })
                             }
                             SuggestionLine(
-                                tasks = if (song != null) emptyList() else planMatchingSuggestions(pool, name),
-                                songs = if (song != null) emptyList() else planMatchingSongs(songList, name),
+                                tasks = rememberLast(if (song != null) emptyList() else planMatchingSuggestions(pool, name), suggesting),
+                                songs = rememberLast(if (song != null) emptyList() else planMatchingSongs(songList, name), suggesting),
                                 onSongbook = { open(EntryPage.Song) }, onTask = { rename(it); keyboard.close() }, onSong = ::choose,
                                 modifier = Modifier.padding(top = 14.dp)
                             )
@@ -463,10 +478,11 @@ internal fun PlanEntrySheet(
                             onOpen = { open(EntryPage.When) }
                         )
 
+                        val (rowKey, rowOriginal) = rememberLast(shownKey to origKey, live = isSong)
                         AnimatedVisibility(inProgram && isSong, enter = unfold, exit = foldUp) {
                             EntryRow(
-                                Icons.Outlined.MusicNote, stringResource(R.string.plan_key), shownKey.takeIf { it.isNotBlank() }?.let { stringResource(R.string.plan_key_chip, it) },
-                                origKey.takeIf { it.isNotBlank() && it != shownKey }?.let { stringResource(R.string.plan_key_original_is, it) },
+                                Icons.Outlined.MusicNote, stringResource(R.string.plan_key), rowKey.takeIf { it.isNotBlank() }?.let { stringResource(R.string.plan_key_chip, it) },
+                                rowOriginal.takeIf { it.isNotBlank() && it != rowKey }?.let { stringResource(R.string.plan_key_original_is, it) },
                                 onOpen = { open(EntryPage.Key) }
                             )
                         }
@@ -474,8 +490,11 @@ internal fun PlanEntrySheet(
                     }
                 }
                 EntryPage.Song -> SongPage(songs, if (song != null) "" else name.trim(), searching, ::back, ::choose)
-                EntryPage.Who -> PeoplePage(people, user, enabled = !runner.busy, onBack = ::back, onRemove = { confirm = PlanConfirm.Remove(it) }, onMore = { picks.clear(); open(EntryPage.Ask) })
-                EntryPage.Ask -> AskPage(candidates, data.events, people, picks, textWho?.let { stringResource(R.string.plan_who_text, it) }, ::back, ::togglePick)
+                EntryPage.Who -> PeoplePage(rememberLast(people, live), user, enabled = !busy, onBack = ::back, onRemove = { confirm = PlanConfirm.Remove(it) }, onMore = { picks.clear(); open(EntryPage.Ask) })
+                EntryPage.Ask -> AskPage(
+                    candidates, rememberLast(data.events, live), rememberLast(people, live), rememberLast(picks.toList(), live),
+                    rememberLast(textWho, live)?.let { stringResource(R.string.plan_who_text, it) }, ::back, ::togglePick
+                )
                 EntryPage.When -> WhenPage(slot, (orderName.takeIf { inProgram } ?: entryName).ifBlank { stringResource(R.string.plan_new_entry) }, inProgram, isSong, ::back,
                     onInProgram = { inProgram = it; whenTouched = true }, onPlace = { position = it; inProgram = true; whenTouched = true },
                     onMinutes = { minutes = it.takeIf { m -> m > 0 }; whenTouched = true })
@@ -486,37 +505,41 @@ internal fun PlanEntrySheet(
             transitionSpec = { fadeIn(tween(170, delayMillis = 50)) togetherWith fadeOut(tween(110)) using SizeTransform { _, _ -> tween(TURN, easing = emphasized) } }, label = "foot"
         ) { now ->
             val wide = Modifier.fillMaxWidth().height(50.dp)
+            // A button that goes keeps its words, or its spinner
+            val live = now == foot
+            val waiting = rememberLast(busy, live)
             when (now) {
                 PlanFoot.None -> Spacer(Modifier.fillMaxWidth())
                 PlanFoot.Rest -> Spacer(Modifier.fillMaxWidth().height(14.dp))
                 else -> Box(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 10.dp, bottom = 16.dp)) {
                     when (now) {
-                        PlanFoot.Add -> PrimaryButton(onClick = { add() }, enabled = !runner.busy && if (isSong) song != null else name.isNotBlank(), modifier = wide) {
-                            if (runner.busy) ButtonProgress() else ButtonLabel(when {
+                        PlanFoot.Add -> PrimaryButton(onClick = { add() }, enabled = !waiting && if (isSong) song != null else name.isNotBlank(), modifier = wide) {
+                            if (waiting) ButtonProgress() else ButtonLabel(when {
                                 persons > 1 -> stringResource(R.string.plan_add_ask_many, persons)
                                 persons == 1 -> stringResource(R.string.plan_add_ask_one)
                                 groups.isNotEmpty() -> stringResource(R.string.plan_add_assign)
                                 else -> stringResource(R.string.plan_add)
                             })
                         }
-                        PlanFoot.Save -> PrimaryButton(onClick = { saveEdit() }, enabled = !runner.busy, modifier = wide) {
-                            if (runner.busy) ButtonProgress() else ButtonLabel(stringResource(R.string.save))
+                        PlanFoot.Save -> PrimaryButton(onClick = { saveEdit() }, enabled = !waiting, modifier = wide) {
+                            if (waiting) ButtonProgress() else ButtonLabel(stringResource(R.string.save))
                         }
-                        PlanFoot.Ask -> PrimaryButton(onClick = { askNow() }, enabled = !runner.busy, modifier = wide) {
-                            if (runner.busy) ButtonProgress() else ButtonLabel(when {
+                        PlanFoot.Ask -> PrimaryButton(onClick = { askNow() }, enabled = !waiting, modifier = wide) {
+                            val label = rememberLast(live = live, value = when {
                                 groups.isEmpty() -> if (persons == 1) stringResource(R.string.plan_ask_one) else stringResource(R.string.plan_ask_many, persons)
                                 persons == 0 -> if (groups.size == 1) stringResource(R.string.plan_assign_group, groups.first().name) else stringResource(R.string.plan_assign_groups, groups.size)
                                 else -> stringResource(R.string.plan_ask_and_assign, persons, groups.size)
                             })
+                            if (waiting) ButtonProgress() else ButtonLabel(label)
                         }
-                        is PlanFoot.Question -> Question(now.about, entryName, people.isNotEmpty(), runner.busy, onCancel = { confirm = null }, onConfirm = { confirmed(now.about) })
+                        is PlanFoot.Question -> Question(now.about, entryName, people.isNotEmpty(), waiting, onCancel = { confirm = null }, onConfirm = { confirmed(now.about) })
                         else -> QuietButton(stringResource(R.string.plan_done), ::back, wide)
                     }
                 }
             }
         } })
         // Back takes a question back before it folds a page or closes the sheet
-        BackHandler(enabled = confirm != null && !runner.busy) { confirm = null }
+        BackHandler(enabled = confirm != null && !busy) { confirm = null }
     }
 }
 

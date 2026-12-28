@@ -462,6 +462,10 @@ internal fun QuietLine(text: String?) = AnimatedContent(
     transitionSpec = { fadeIn(tween(220, delayMillis = 75, easing = LinearOutSlowInEasing)) togetherWith fadeOut(tween(85)) using SizeTransform { _, _ -> tween(TURN, easing = emphasized) } }
 ) { if (it != null) Quiet(it) else Box(Modifier.fillMaxWidth()) }
 
+/** [value] while it is [live], and what it was last from then on: something that leaves does not change on its way out. */
+@Composable
+internal fun <T> rememberLast(value: T, live: Boolean): T = remember { mutableStateOf(value) }.also { if (live) it.value = value }.value
+
 /** A quiet sentence. */
 @Composable
 internal fun Quiet(text: String, modifier: Modifier = Modifier) = Text(
