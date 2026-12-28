@@ -27,6 +27,8 @@
     <string name="plan_delete_entry">Delete entry</string>
     <string name="plan_delete_confirm">Delete “%1$s” with everyone asked for it?</string>
     <string name="plan_delete_confirm_only">Delete “%1$s”?</string>
+    <string name="plan_delete_stays">Everyone on it stays for “%1$s”.</string>
+    <string name="plan_delete_stays_many">Everyone on it stays for %1$d other entries.</string>
     <string name="plan_minutes">%1$d min</string>
     <string name="plan_count_one">1 item</string>
     <string name="plan_count_many">%1$d items</string>

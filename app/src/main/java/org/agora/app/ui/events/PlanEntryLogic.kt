@@ -219,6 +219,16 @@ internal fun planClash(items: List<ProgramItem>, roles: List<String>, songs: Lis
 }
 
 /**
+ * The item of the order an existing entry is: the one that was tapped ([itemId]) and never another one of its task. A task
+ * during the event ([role]) has one only once the plan shows its people there, not where an item just has the same name.
+ */
+internal fun planEntryItem(items: List<ProgramItem>, roles: List<String>, songs: List<PlanSong>, missingSong: String, itemId: String?, role: String?): ProgramItem? = when {
+    itemId != null -> items.firstOrNull { it.id == itemId }
+    role != null -> items.firstOrNull { planItemTask(it, roles, songs, missingSong) == role }
+    else -> null
+}
+
+/**
  * What saving an entry does: the task ([roleName]) the people are asked for, whether an empty task has to be added
  * (a task without people and without a place in the order would vanish otherwise) and the order of service
  * afterwards ([program], null: unchanged).
@@ -252,7 +262,7 @@ internal fun planCommit(
     // An item whose "who" is plain text keeps it: an empty task under its title would take the text's place in its row
     val textWho = item != null && role == null && item.who.isNotBlank()
     val emptyTask = !asking && !hasTask && (!inProgram || (editing && !textWho))
-    val linked = item ?: items.firstOrNull { planItemTask(it, listOf(roleName), songs, missingSong) != null }
+    val linked = if (editing) item else items.firstOrNull { planItemTask(it, listOf(roleName), songs, missingSong) != null }
     val duration = minutes?.coerceIn(0, PLAN_MINUTES_MAX)
     var next = items
     if (inProgram) {
@@ -272,4 +282,16 @@ internal fun planCommit(
         next = rest.toMutableList().apply { add(position.coerceIn(0, size), updated) }
     } else if (linked != null) next = items.filter { it.id != linked.id }
     return PlanCommit(roleName, hasTask, emptyTask, next.takeIf { it != items })
+}
+
+/**
+ * What deleting an entry does: its own item leaves the order, no other one ([program] afterwards, null: unchanged). Its task
+ * goes with everyone who is on it, unless other items of the order are on the same task ([sharing]): then they all stay.
+ */
+internal data class PlanDeletion(val sharing: List<ProgramItem>, val program: List<ProgramItem>?)
+
+internal fun planDelete(items: List<ProgramItem>, roles: List<String>, songs: List<PlanSong>, missingSong: String, item: ProgramItem?, role: String?): PlanDeletion {
+    val rest = items.filter { it.id != item?.id }
+    val sharing = if (role == null) emptyList() else rest.filter { planItemTask(it, roles, songs, missingSong) == role }
+    return PlanDeletion(sharing, rest.takeIf { it.size != items.size })
 }

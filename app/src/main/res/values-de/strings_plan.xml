@@ -27,6 +27,8 @@
     <string name="plan_delete_entry">Eintrag löschen</string>
     <string name="plan_delete_confirm">„%1$s“ mit allen Anfragen dafür löschen?</string>
     <string name="plan_delete_confirm_only">„%1$s“ löschen?</string>
+    <string name="plan_delete_stays">Wer dabei ist, bleibt für „%1$s“ dabei.</string>
+    <string name="plan_delete_stays_many">Wer dabei ist, bleibt für %1$d andere Einträge dabei.</string>
     <string name="plan_minutes">%1$d Min.</string>
     <string name="plan_count_one">1 Punkt</string>
     <string name="plan_count_many">%1$d Punkte</string>

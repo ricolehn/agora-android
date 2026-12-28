@@ -123,8 +123,8 @@ private sealed interface PlanFoot {
     }
 }
 
-/** The plan an entry stands in: the event with its tasks, and the order of service. */
-internal data class EntryPlan(val event: AgoraEvent, val items: List<ProgramItem>)
+/** The plan an entry stands in: the event with its tasks, the order of service and the songs in it. */
+internal data class EntryPlan(val event: AgoraEvent, val items: List<ProgramItem>, val songs: List<PlanSong>)
 
 /** Where an existing entry stood when the sheet opened: "Speichern" shows once it differs from it. */
 private data class PlanDraft(val inProgram: Boolean, val position: Int, val minutes: Int, val key: String, val note: String) : java.io.Serializable
@@ -156,19 +156,22 @@ internal fun PlanEntrySheet(
     val data by container.store.data.collectAsStateWithLifecycle()
     var songs by remember { mutableStateOf<List<PlanSong>?>(null) }
     var candidates by remember { mutableStateOf<Candidates?>(null) }
-    LaunchedEffect(Unit) { songs = runCatching { container.repo.planSongs() }.getOrDefault(emptyList()) }
+    LaunchedEffect(Unit) { songs = runCatching { container.repo.planSongs() }.getOrDefault(plan.songs) }
     LaunchedEffect(Unit) { candidates = runCatching { container.repo.candidates() }.getOrDefault(Candidates()) }
-    val songList = songs.orEmpty()
+    // The songs the plan shows have their names from the start, and also when the songbook does not arrive
+    val songList = songs ?: plan.songs
     // What closes the sheet changes the plan before it is gone: it keeps to the plan it was sent from, and its button stays busy
     var closing by remember { mutableStateOf(false) }
     val (event, items) = rememberLast(plan, live = !closing)
     val busy by remember(runner) { derivedStateOf { runner.busy || closing } }
 
     val editing = !target.new
-    val item = target.itemId?.let { id -> items.firstOrNull { it.id == id } }
-        ?: target.role?.let { role -> items.firstOrNull { planItemTask(it, listOf(role), songList, missingSong) != null } }
+    val roles = planRoleNames(event)
+    // The entry stays what was tapped, also when someone else takes it out of the order meanwhile
+    val found = planEntryItem(items, roles, songList, missingSong, target.itemId, target.role)
+    val item = rememberLast(found, live = found != null)
     // The task of an existing entry: its own, else the one the item points to
-    var role by remember { mutableStateOf(target.role ?: item?.let { planItemTask(it, planRoleNames(event), songList, missingSong) }) }
+    var role by remember { mutableStateOf(target.role ?: item?.let { planItemTask(it, roles, songList, missingSong) }) }
     var name by rememberSaveable { mutableStateOf("") }
     // A new entry is this song of the songbook as long as its title is not written over
     var songId by rememberSaveable { mutableStateOf("") }
@@ -187,7 +190,6 @@ internal fun PlanEntrySheet(
     var confirm by remember { mutableStateOf<PlanConfirm?>(null) }
     val initial = rememberSaveable { PlanDraft(inProgram, position, minutes ?: 0, key.trim(), note.trim()) }
 
-    val roles = planRoleNames(event)
     val song = songList.firstOrNull { it.id == if (editing) item?.songId.orEmpty() else songId }
     val isSong = if (editing) item?.songId?.isNotBlank() == true else songId.isNotEmpty()
     val itemTitle = item?.let { planItemTitle(it, songList, missingSong) }.orEmpty()
@@ -208,6 +210,8 @@ internal fun PlanEntrySheet(
     // Who is on the entry's task already: the people of an existing entry, or of the task a new name joins
     val taskName = if (editing) role else roles.firstOrNull { planSameName(it, entryName) }
     val people = event.duties.filter { d -> taskName != null && planSameName(d.roleName, taskName) && d.planHasAssignee() }
+    // What deleting the entry does: the question says it, and "Löschen" does it
+    val deletion = planDelete(items, roles, songList, missingSong, item, role)
     val textWho = item?.who?.takeIf { editing && role == null && it.isNotBlank() && !planSameName(it, entryName) }
     val persons = picks.count { !it.group }
     val groups = picks.filter { it.group }
@@ -354,10 +358,9 @@ internal fun PlanEntrySheet(
 
     fun confirmed(action: PlanConfirm) = when (action) {
         PlanConfirm.Delete -> send(resources.getString(R.string.plan_deleted)) {
-            val r = role
-            event.duties.filter { r != null && planSameName(it.roleName, r) }.forEach { container.repo.deleteDuty(it.id) }
-            val next = items.filter { it.id != item?.id && !(r != null && planItemTask(it, listOf(r), songList, missingSong) != null) }
-            if (next.size != items.size) onItemsChanged(container.repo.saveProgram(event.id, next).items)
+            // Whoever is on the task stays as long as another entry needs them
+            if (deletion.sharing.isEmpty()) event.duties.filter { it.roleName.trim() == role }.forEach { container.repo.deleteDuty(it.id) }
+            deletion.program?.let { onItemsChanged(container.repo.saveProgram(event.id, it).items) }
         }
         is PlanConfirm.Remove -> runner.run(resources.getString(R.string.plan_person_removed, action.duty.planWhoName().ifBlank { resources.getString(R.string.person) })) {
             val last = people.size == 1
@@ -532,7 +535,23 @@ internal fun PlanEntrySheet(
                             })
                             if (waiting) ButtonProgress() else ButtonLabel(label)
                         }
-                        is PlanFoot.Question -> Question(now.about, entryName, people.isNotEmpty(), waiting, onCancel = { confirm = null }, onConfirm = { confirmed(now.about) })
+                        is PlanFoot.Question -> {
+                            // An entry goes by the name it has in the plan, someone is taken off its task
+                            val staying = if (now.about is PlanConfirm.Delete && people.isNotEmpty()) deletion.sharing else emptyList()
+                            Question(
+                                when (val about = now.about) {
+                                    is PlanConfirm.Remove -> stringResource(R.string.plan_remove_confirm, planDutyName(about.duty, null), entryName)
+                                    PlanConfirm.Delete -> stringResource(if (people.isEmpty() || staying.isNotEmpty()) R.string.plan_delete_confirm_only else R.string.plan_delete_confirm, orderName ?: entryName)
+                                },
+                                when (staying.size) {
+                                    0 -> null
+                                    1 -> stringResource(R.string.plan_delete_stays, planItemTitle(staying.single(), songList, missingSong))
+                                    else -> stringResource(R.string.plan_delete_stays_many, staying.size)
+                                },
+                                stringResource(if (now.about is PlanConfirm.Delete) R.string.delete else R.string.remove), waiting,
+                                onCancel = { confirm = null }, onConfirm = { confirmed(now.about) }
+                            )
+                        }
                         else -> QuietButton(stringResource(R.string.plan_done), ::back, wide)
                     }
                 }
@@ -578,21 +597,16 @@ private fun WhenPage(
     }
 }
 
-/** What the sheet asks before something is gone for good, in the place of its button. [asked]: people are on the entry. */
+/** What the sheet asks before something is gone for good, in the place of its button, and under it who stays all the same. */
 @Composable
-private fun Question(about: PlanConfirm, entry: String, asked: Boolean, busy: Boolean, onCancel: () -> Unit, onConfirm: () -> Unit) {
+private fun Question(text: String, stays: String?, action: String, busy: Boolean, onCancel: () -> Unit, onConfirm: () -> Unit) {
     Column {
-        Text(
-            when (about) {
-                PlanConfirm.Delete -> stringResource(if (asked) R.string.plan_delete_confirm else R.string.plan_delete_confirm_only, entry)
-                is PlanConfirm.Remove -> stringResource(R.string.plan_remove_confirm, planDutyName(about.duty, null), entry)
-            },
-            style = MaterialTheme.typography.titleMedium, color = Agora.colors.heading, modifier = Modifier.padding(bottom = 14.dp)
-        )
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text(text, style = MaterialTheme.typography.titleMedium, color = Agora.colors.heading)
+        if (stays != null) Text(stays, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
+        Row(Modifier.padding(top = 14.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             SecondaryButton(onClick = onCancel, enabled = !busy, modifier = Modifier.weight(1f).height(50.dp)) { ButtonLabel(stringResource(R.string.cancel)) }
             PrimaryButton(onClick = onConfirm, enabled = !busy, danger = true, modifier = Modifier.weight(1f).height(50.dp)) {
-                if (busy) ButtonProgress() else ButtonLabel(stringResource(if (about is PlanConfirm.Delete) R.string.delete else R.string.remove))
+                if (busy) ButtonProgress() else ButtonLabel(action)
             }
         }
     }
