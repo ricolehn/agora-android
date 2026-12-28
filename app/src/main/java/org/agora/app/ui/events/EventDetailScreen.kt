@@ -108,6 +108,7 @@ import org.agora.app.ui.components.ButtonLabel
 import org.agora.app.ui.components.CapsLabel
 import org.agora.app.ui.components.ConfirmSheet
 import org.agora.app.ui.components.EmptyState
+import org.agora.app.ui.components.FitLabel
 import org.agora.app.ui.components.FrostScaffold
 import org.agora.app.ui.components.GlassBackButton
 import org.agora.app.ui.components.GlassChip
@@ -654,12 +655,13 @@ private fun SignUpBar(event: AgoraEvent) {
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     if (event.isRegistered) Icon(Icons.Outlined.Check, null, Modifier.size(18.dp).padding(end = 4.dp), tint = Agora.colors.success)
-                    Text(title, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold), color = color, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(title, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold), color = color, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        autoSize = FitLabel(MaterialTheme.typography.titleSmall.fontSize))
                 }
                 // How full it is while one can still sign up; once in, when it is
                 if (event.maxParticipants > 0 && !event.isRegistered && !event.isWaitlisted) PlacesBar(event, Modifier.padding(top = 7.dp).width(150.dp))
                 else Text(Dates.eventWhen(context, event), style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis, autoSize = FitLabel(MaterialTheme.typography.bodySmall.fontSize))
             }
             Spacer(Modifier.width(12.dp))
             val size = Modifier.heightIn(min = 48.dp)

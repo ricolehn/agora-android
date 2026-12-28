@@ -6,34 +6,47 @@ import androidx.activity.ComponentDialog
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isPopup
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
@@ -60,15 +73,18 @@ import org.agora.app.data.model.Candidates
 import org.agora.app.ui.components.LocalPictureVersions
 import org.agora.app.ui.components.ProvideAppLocals
 import org.agora.app.ui.events.EventDetailScreen
+import org.agora.app.util.Dates
 import org.agora.app.ui.theme.AgoraTheme
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowDialog
@@ -76,8 +92,9 @@ import org.robolectric.shadows.ShadowDialog
 /**
  * The entry sheet of the plan in the Adventsfeier, opened by its organiser: adding (a task with people in the order, a
  * name the plan has, a song with another key) and changing an entry (a duration, another place, asking more, taking
- * someone off, leaving the order, deleting), checked by what reaches the server, and how the sheet moves with the
- * keyboard. With -PscreenshotsOut=<dir> it is also saved there as pictures on a phone, light and dark.
+ * someone off, leaving the order, deleting), checked by what reaches the server, how the sheet moves with the keyboard,
+ * and that nothing of it is cut meanwhile, on a small phone, with a large font or held sideways either. With
+ * -PscreenshotsOut=<dir> it is also saved there as pictures on a phone, light and dark.
  */
 @OptIn(DelicateCoilApi::class, ExperimentalRoborazziApi::class)
 @RunWith(RobolectricTestRunner::class)
@@ -89,6 +106,8 @@ class PlanEntrySheetTest {
     private val context: Context get() = ApplicationProvider.getApplicationContext()
     private val out = System.getProperty("agora.screenshots.out").orEmpty()
     private var theme by mutableStateOf(ThemeMode.LIGHT)
+    /** How much larger than the phone's font the plan is shown (its sheet has the phone's). */
+    private var larger by mutableFloatStateOf(1f)
     private val server = FakeServer()
     private val json = Json { encodeDefaults = true }
     private val duties = "/api/events/${ADVENT.id}/duties"
@@ -117,7 +136,10 @@ class PlanEntrySheetTest {
     /** Taps [row] in the plan of the Adventsfeier (one of its entries), or "Eintrag hinzufügen" for null. */
     private fun open(row: String?) {
         showPlan()
-        compose.onNodeWithText(row ?: "Eintrag hinzufügen").performScrollTo().performClick()
+        val entry = hasText(row ?: "Eintrag hinzufügen")
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(entry)
+        // Not with a finger: on a low screen the bars of the event lie over the end of the plan
+        compose.onNode(entry).performSemanticsAction(SemanticsActions.OnClick)
         settle()
     }
 
@@ -137,15 +159,24 @@ class PlanEntrySheetTest {
         compose.setContent {
             AgoraTheme(theme) {
                 ProvideAppLocals(app, SnackbarHostState()) {
-                    CompositionLocalProvider(LocalPictureVersions provides emptyMap()) {
+                    val density = LocalDensity.current
+                    CompositionLocalProvider(LocalPictureVersions provides emptyMap(), LocalDensity provides Density(density.density, density.fontScale * larger)) {
                         EventDetailScreen(ADVENT.id, LENA, onBack = {}, onEdit = {})
                     }
                 }
             }
         }
         settle()
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Ablauf"))
         compose.onNodeWithText("Ablauf").performClick()
         settle(3)
+    }
+
+    /** The order of the Adventsfeier with twenty more items: it does not fit on a phone. */
+    private fun aLongOrder() {
+        val order = PROGRAMS.getValue(ADVENT.id)
+        val long = order.copy(items = order.items + (1..20).map { ProgramItem("l$it", "Beitrag $it", 5, "") })
+        server.on("GET", program) { 200 to json.encodeToString(Program.serializer(), long) }
     }
 
     private fun settle(rounds: Int = 6) = repeat(rounds) {
@@ -184,12 +215,39 @@ class PlanEntrySheetTest {
     private fun face(name: String) = compose.onNode(hasText(name) and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Checkbox))
 
     /** An item of the order on the page of "Wann" (the plan behind the sheet has it too): a tap puts the entry there. */
-    private fun line(title: String) = compose.onNode(hasText(title) and SemanticsMatcher("moves the entry here") {
-        it.config.getOrNull(SemanticsActions.OnClick)?.label == "hierhin verschieben"
-    })
+    private fun line(title: String) = compose.onNode(hasText(title) and movesHere)
+
+    private val movesHere = SemanticsMatcher("moves the entry here") { it.config.getOrNull(SemanticsActions.OnClick)?.label == "hierhin verschieben" }
 
     /** The entry in the order, which a screen reader moves with actions. */
     private fun block() = compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.CustomActions))
+
+    /** How long the entry takes: the number to type and the buttons beside it. */
+    private fun number() = compose.onNode(hasSetTextAction() and hasContentDescription("Dauer in Minuten", substring = true))
+    private fun shorter() = compose.onNodeWithContentDescription("5 Minuten kürzer")
+    private fun longer() = compose.onNodeWithContentDescription("5 Minuten länger")
+    private fun minutes() = number().fetchSemanticsNode().config[SemanticsProperties.EditableText].text
+
+    /** All of these are in sight, no edge of a page and no keyboard cuts into them. */
+    private fun assertWhole(vararg nodes: SemanticsNodeInteraction) = nodes.forEach {
+        val node = it.fetchSemanticsNode()
+        val (seen, size) = node.boundsInRoot to node.size
+        assertTrue("$seen of $size: ${node.config}", seen.width >= size.width - 2 && seen.height >= size.height - 2)
+    }
+
+    /** Every one of these texts has the room it needs: in one line, without dots, and nothing hangs out of its frame. */
+    private fun assertFits(vararg texts: String) = texts.forEach { text ->
+        val nodes = compose.onAllNodesWithText(text, useUnmergedTree = true).fetchSemanticsNodes()
+        assertTrue(text, nodes.isNotEmpty())
+        nodes.forEach { node ->
+            val layout = textOf(node)
+            assertEquals("$text: ${layout.lineCount} lines", text.length, layout.getLineEnd(0, visibleEnd = true))
+            assertFalse(text, layout.isLineEllipsized(0))
+            assertTrue("$text in ${node.size}", layout.getLineRight(0) <= node.size.width + 1 && layout.getLineBottom(0) <= node.size.height + 1)
+        }
+    }
+
+    private fun textOf(node: SemanticsNode) = mutableListOf<TextLayoutResult>().also { node.config[SemanticsActions.GetTextLayoutResult].action!!(it) }.first()
 
     private fun type(text: String) {
         name().performTextInput(text)
@@ -387,9 +445,7 @@ class PlanEntrySheetTest {
     @Test
     @Config(qualifiers = "de-w411dp-h914dp-xhdpi")
     fun aLongOrderOpensAtTheEntryAndScrollsUnderTheDraggedBlock() {
-        val order = PROGRAMS.getValue(ADVENT.id)
-        val long = order.copy(items = order.items + (1..20).map { ProgramItem("l$it", "Beitrag $it", 5, "") })
-        server.on("GET", program) { 200 to json.encodeToString(Program.serializer(), long) }
+        aLongOrder()
         open("Beitrag 18")
         tap(row("Wann?"))
         block().assertIsDisplayed()
@@ -408,6 +464,180 @@ class PlanEntrySheetTest {
         tap(text("Speichern"))
         settle()
         assertEquals(listOf("l18", "p1", "p2"), savedItems().take(3).map { it.text("id") })
+    }
+
+    @Test
+    @Config(qualifiers = "de-w360dp-h640dp-xhdpi")
+    fun theEntryStaysInSightWhereverItGoes() {
+        aLongOrder()
+        open(null)
+        type("Begrüßung")
+        tap(row("Wann?"))
+        // To the end of a long order the page goes along: it is in sight all the way
+        compose.mainClock.autoAdvance = false
+        text("Im Ablauf").performClick()
+        repeat(60) {
+            compose.mainClock.advanceTimeByFrame()
+            compose.onNode(hasText("Begrüßung") and !hasClickAction()).assertIsDisplayed()
+        }
+        compose.mainClock.autoAdvance = true
+        settle(2)
+        assertWhole(block(), shorter(), longer())
+        // At the lower edge of the page there is only room for a line: the page makes it for the minutes too
+        line("Ankommen & Punsch").performScrollTo()
+        settle(2)
+        val lowest = compose.onAllNodes(movesHere).fetchSemanticsNodes().filter { it.boundsInRoot.height >= it.size.height - 1 }.maxBy { it.boundsInRoot.top }
+        line(lowest.config[SemanticsProperties.Text].last().text).performClick()
+        settle(3)
+        assertWhole(block(), shorter(), longer())
+        // The same with a screen reader, which moves it line by line
+        repeat(6) {
+            compose.runOnIdle { block().fetchSemanticsNode().config[SemanticsActions.CustomActions].first { it.label == "Eins nach hinten" }.action() }
+            settle(1)
+        }
+        settle(2)
+        assertWhole(block(), shorter(), longer())
+    }
+
+    @Test
+    @Config(qualifiers = "de-w411dp-h914dp-xhdpi")
+    fun theMinutesAreTypedInSight() = typesTheMinutes(FakeKeyboard(compose, 312.dp))
+
+    @Test
+    @Config(qualifiers = "de-w360dp-h640dp-xhdpi")
+    fun theMinutesAreTypedInSightOnASmallPhone() = typesTheMinutes(FakeKeyboard(compose, 260.dp))
+
+    /** The duration over the number pad: the entry and the line after it, whose time counts along, stay in sight, and so does every digit. */
+    private fun typesTheMinutes(keyboard: FakeKeyboard) {
+        aLongOrder()
+        open("Beitrag 6")
+        tap(row("Wann?"))
+        // At the lower edge, where the number pad comes
+        repeat(3) { line("Beitrag ${7 + it}").performClick(); settle(2) }
+        val start = block().fetchSemanticsNode().config[SemanticsProperties.StateDescription]
+        compose.mainClock.autoAdvance = false
+        // A tap takes all of the number, also the second one: no handle between its digits, which hangs out of the block
+        repeat(2) {
+            number().performTouchInput { click() }
+            repeat(45) { keyboard.frame() }
+            assertEquals(TextRange(0, 1), number().fetchSemanticsNode().config[SemanticsProperties.TextSelectionRange])
+            compose.onNode(isPopup()).assertDoesNotExist()
+        }
+        assertTrue(keyboard.up > 0)
+        for (typed in listOf("4", "45", "", "1", "12", "120")) {
+            number().performTextReplacement(typed)
+            repeat(4) { keyboard.frame() }
+            assertWhole(block(), shorter(), number(), longer(), line("Beitrag 10"))
+            // The number with the cursor behind it: with less room it would scroll and lose the edge of a digit
+            val field = number().fetchSemanticsNode()
+            assertTrue(typed, field.size.width >= textOf(field).getLineRight(0) + with(compose.density) { 2.dp.toPx() })
+            // Emptied for another number it keeps its time instead of showing its place meanwhile
+            assertEquals(start, block().fetchSemanticsNode().config[SemanticsProperties.StateDescription])
+        }
+    }
+
+    @Test
+    @Config(qualifiers = "de-w411dp-h914dp-xhdpi")
+    fun theMinutesRunOnUnderTheFinger() {
+        aLongOrder()
+        open("Beitrag 6")
+        tap(row("Wann?"))
+        val place = longer().getUnclippedBoundsInRoot()
+        compose.mainClock.autoAdvance = false
+        longer().performTouchInput { down(center) }
+        compose.mainClock.advanceTimeBy(1000)
+        // The thumb slides off the button meanwhile: it neither lets go of it nor takes the page or the block along
+        repeat(10) {
+            longer().performTouchInput { moveBy(Offset(0f, -6.dp.toPx())) }
+            compose.mainClock.advanceTimeByFrame()
+        }
+        val then = minutes().toInt()
+        compose.mainClock.advanceTimeBy(1500)
+        val held = minutes().toInt()
+        assertTrue("$then, $held", then > 5 && held >= then + 50)
+        longer().performTouchInput { up() }
+        compose.mainClock.advanceTimeBy(1000)
+        assertEquals(held.toString(), minutes())
+        // From three digits to none the buttons stay where the finger is
+        assertEquals(place, longer().getUnclippedBoundsInRoot())
+        shorter().performTouchInput { down(center) }
+        compose.mainClock.advanceTimeBy(6000)
+        shorter().performTouchInput { up() }
+        compose.mainClock.advanceTimeBy(1000)
+        assertEquals("", minutes())
+        assertEquals(place, longer().getUnclippedBoundsInRoot())
+    }
+
+    @Test
+    @Config(qualifiers = "de-w780dp-h360dp-land-xhdpi")
+    fun heldSidewaysAllTheRoomIsForWhatIsTyped() {
+        val keyboard = FakeKeyboard(compose, 200.dp)
+        aLongOrder()
+        open(null)
+        type("Begrüßung")
+        repeat(45) { keyboard.frame() }
+        assertWhole(name())
+        // The button waits until the keyboard closes
+        text("Hinzufügen").assertDoesNotExist()
+        name().performImeAction()
+        repeat(45) { keyboard.frame() }
+        text("Hinzufügen").assertIsDisplayed()
+
+        tap(row("Wann?"))
+        tap(text("Im Ablauf"))
+        assertWhole(block(), shorter(), number(), longer(), text("Fertig"))
+        number().performTouchInput { click() }
+        repeat(45) { keyboard.frame() }
+        assertTrue(keyboard.up > 0)
+        number().performTextReplacement("120")
+        repeat(4) { keyboard.frame() }
+        assertWhole(block(), shorter(), number(), longer())
+        text("Fertig").assertDoesNotExist()
+        number().performImeAction()
+        repeat(45) { keyboard.frame() }
+        assertWhole(text("Wann?"), text("Im Ablauf"), block(), shorter(), number(), longer(), text("Fertig"))
+    }
+
+    /** With the largest font a phone has, labels get smaller and a name takes more lines instead of losing something. */
+    @Test
+    @Config(qualifiers = "de-w360dp-h780dp-xhdpi")
+    fun aVeryLargeFontCutsNothing() {
+        RuntimeEnvironment.setFontScale(2f)
+        open(null)
+        type("Technik für das Konzert des Gospelchors aufbauen und wieder abbauen")
+        name().fetchSemanticsNode().let { assertTrue(textOf(it).lineCount > 3 && textOf(it).size.height <= it.size.height) }
+        tap(row("Wer hilft?"))
+        assertFits("Person oder Gruppe suchen…")
+        tap(face("Jonas"))
+        tap(text("Fertig"))
+        assertFits("Hinzufügen & anfragen")
+        tap(row("Wann?"))
+        assertFits("Im Ablauf", "Ganzes Event")
+        back()
+        back()
+
+        tap(text("Aufbau"))
+        tap(row("Wer hilft?"))
+        tap(compose.onNodeWithContentDescription("Jonas Weber entfernen"))
+        assertFits("Abbrechen", "Entfernen")
+    }
+
+    /** "15:00" and under it "120 Min.", each in one line, whatever the font size; also the initials in their small circles, the headings and the bar under the plan. */
+    @Test
+    @Config(qualifiers = "de-w360dp-h2600dp-xhdpi")
+    fun thePlanHasRoomForLongDurations() {
+        val order = PROGRAMS.getValue(ADVENT.id)
+        server.on("GET", program) { 200 to json.encodeToString(Program.serializer(), order.copy(items = order.items.map { it.copy(minutes = 120) })) }
+        showPlan()
+        for (scale in listOf(1f, 1.15f, 1.3f, 2f)) {
+            compose.runOnIdle { larger = scale }
+            settle(1)
+            assertFits("15:00", "17:00", "120 Min.", "JW", "WÄHREND DES EVENTS", "Du bist dabei")
+            // Twice as large the bar's date is too long for a line that can still be read
+            if (scale < 2f) assertFits(Dates.eventWhen(context, ADVENT))
+            val initials = compose.onNodeWithText("JW", useUnmergedTree = true).fetchSemanticsNode()
+            assertTrue("$scale: ${initials.size}", initials.size.height <= with(compose.density) { 18.dp.toPx() })
+        }
     }
 
     @Test
@@ -495,7 +725,7 @@ class PlanEntrySheetTest {
     @Config(qualifiers = "de-w360dp-h640dp-xhdpi")
     fun theSheetGoesOneWayWithTheKeyboardOnASmallPhone() = goesOneWay(FakeKeyboard(compose, 260.dp))
 
-    /** A new entry in and out of the keyboard: whatever a tap moves, the sheet's top edge never turns back on its way. */
+    /** A new entry in and out of the keyboard: whatever a tap moves, the sheet's top edge never turns back on its way, and nothing of it is left under the keyboard. */
     private fun goesOneWay(keyboard: FakeKeyboard) {
         showPlan()
         text("Eintrag hinzufügen").performScrollTo()
@@ -509,6 +739,11 @@ class PlanEntrySheetTest {
             }.filterNotNull()
             val (from, to) = tops.first() to tops.last()
             assertTrue("$what: $tops", tops.zipWithNext().all { (a, b) -> if (to < from) b <= a + 1 else b >= a - 1 })
+            // At rest its button stands on the keyboard or the bar: scrolling to what is written does not drag the sheet down
+            compose.onAllNodes(hasText("Hinzufügen") or hasText("Fertig")).fetchSemanticsNodes().forEach {
+                val end = it.root!!.semanticsOwner.rootSemanticsNode.size.height - keyboard.covered
+                assertEquals(what, end - with(compose.density) { 16.dp.toPx() }, it.positionInRoot.y + it.size.height, 1f)
+            }
             return tops
         }
         fun tapped(node: SemanticsNodeInteraction) = step(node.toString()) { node.performClick() }
@@ -536,6 +771,15 @@ class PlanEntrySheetTest {
         tapped(compose.onNodeWithContentDescription("Notiz"))
         tapped(row("Wann?"))
         assertEquals(0, keyboard.up)
+        tapped(number())
+        assertTrue(keyboard.up > 0)
+        step("types") { number().performTextReplacement("45") }
+        tapped(text("Fertig"))
+        assertEquals(0, keyboard.up)
+        tapped(row("Wann?"))
+        tapped(text("Ganzes Event"))
+        tapped(text("Im Ablauf"))
+        tapped(text("Fertig"))
     }
 
     @Test

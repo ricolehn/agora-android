@@ -25,6 +25,9 @@ class FakeKeyboard(private val compose: ComposeTestRule, private val height: Dp)
     /** How far it is up, in pixels from the bottom of the screen. */
     var up = 0
         private set
+
+    /** What it covers of the bottom of the screen or, while it is down, the navigation bar. */
+    val covered get() = maxOf(up, px(BAR))
     private var goal = 0
     private var since = 0
     private var window: View? = null
@@ -74,7 +77,7 @@ class FakeKeyboard(private val compose: ComposeTestRule, private val height: Dp)
 
     private fun insets(keyboard: Int) = WindowInsets.Builder()
         .setInsets(WindowInsets.Type.statusBars(), Insets.of(0, px(28.dp), 0, 0))
-        .setInsets(WindowInsets.Type.navigationBars(), Insets.of(0, 0, 0, px(24.dp)))
+        .setInsets(WindowInsets.Type.navigationBars(), Insets.of(0, 0, 0, px(BAR)))
         .setInsets(WindowInsets.Type.ime(), Insets.of(0, 0, 0, keyboard))
         .build()
 
@@ -89,6 +92,7 @@ class FakeKeyboard(private val compose: ComposeTestRule, private val height: Dp)
         /** Frames until it starts to move. */
         const val LATE = 5
         const val DURATION = 285L
+        val BAR = 24.dp
         val EASING = CubicBezierEasing(0.2f, 0f, 0f, 1f)
     }
 }

@@ -3,6 +3,7 @@ package org.agora.app.ui.events
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.CubicBezierEasing
@@ -45,6 +46,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridScope
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -73,6 +75,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -96,6 +99,7 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -132,6 +136,7 @@ import org.agora.app.ui.components.PillTabs
 import org.agora.app.ui.components.SearchField
 import org.agora.app.ui.components.SheetController
 import org.agora.app.ui.components.UserAvatar
+import org.agora.app.ui.components.fadeEdges
 import org.agora.app.ui.theme.Agora
 
 // --- The pages of the plan's entry sheet. The entry itself is one line to write on with plain rows under it; a row that
@@ -255,13 +260,29 @@ internal class KeyboardRoom(private val sheet: SheetController) {
     }
 }
 
+/**
+ * Whether the keyboard leaves hardly any height, as on a phone held sideways. The head of a page and the button at the
+ * bottom then go out of the way of what is being written, until the keyboard closes.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun isTight(): Boolean {
+    val density = LocalDensity.current
+    val window = LocalWindowInfo.current
+    val keyboard = WindowInsets.imeAnimationTarget
+    val tight by remember(density, window, keyboard) {
+        derivedStateOf { keyboard.getBottom(density).let { it > 0 && window.containerSize.height - it < with(density) { 300.dp.roundToPx() } } }
+    }
+    return tight
+}
+
 /** How something that comes or goes on a page unfolds there: at the pace of the pages and of the [KeyboardRoom], so the sheet moves only one way. */
 internal val unfold = expandVertically(tween(TURN, easing = emphasized)) + fadeIn(tween(220, delayMillis = 75, easing = LinearOutSlowInEasing))
 internal val foldUp = shrinkVertically(tween(TURN, easing = emphasized)) + fadeOut(tween(85))
 
 /** The head of a page: back to the entry, what is set here, and at most a word beside it. In line with the entry's rows. */
 @Composable
-internal fun PageHead(title: String, onBack: () -> Unit, aside: String? = null) {
+internal fun PageHead(title: String, onBack: () -> Unit, aside: String? = null) = AnimatedVisibility(!isTight(), enter = unfold, exit = foldUp) {
     Row(Modifier.fillMaxWidth().padding(start = 11.dp, end = 20.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         IconButton(onClick = onBack, modifier = Modifier.size(40.dp)) {
             Icon(Icons.AutoMirrored.Outlined.ArrowBack, stringResource(R.string.back), Modifier.size(22.dp), tint = Agora.colors.heading)
@@ -274,7 +295,7 @@ internal fun PageHead(title: String, onBack: () -> Unit, aside: String? = null) 
 
 // ---------- the entry ----------
 
-/** The name of a new entry in big, the one line to write on. It wraps where a song's title is long. */
+/** The name of a new entry in big, the one line to write on. A long one takes as many lines as it needs. */
 @Composable
 internal fun NameField(value: String, onChange: (String) -> Unit, focus: FocusRequester, onFocus: (Boolean) -> Unit, modifier: Modifier = Modifier) {
     val scheme = MaterialTheme.colorScheme
@@ -291,7 +312,6 @@ internal fun NameField(value: String, onChange: (String) -> Unit, focus: FocusRe
             field = if (text == next.text) next else TextFieldValue(text, TextRange(text.length))
             if (text != value) onChange(text)
         },
-        maxLines = 3,
         textStyle = style.copy(color = Agora.colors.heading),
         cursorBrush = SolidColor(scheme.primary),
         keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Done),
@@ -321,7 +341,7 @@ internal fun SuggestionLine(tasks: List<String>, songs: List<PlanSong>, onSongbo
 @Composable
 private fun Suggestion(label: String, icon: ImageVector?, modifier: Modifier, onClick: () -> Unit) {
     Row(
-        modifier.height(38.dp).clip(CircleShape).background(Agora.colors.surfaceAlt).clickable(role = Role.Button, onClick = onClick)
+        modifier.heightIn(min = 38.dp).clip(CircleShape).background(Agora.colors.surfaceAlt).clickable(role = Role.Button, onClick = onClick)
             .padding(start = if (icon != null) 12.dp else 15.dp, end = 15.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -418,7 +438,8 @@ internal fun SongPage(songs: List<PlanSong>?, typed: String, typing: Boolean, on
         SearchField(query, { query = it }, stringResource(R.string.plan_song_search), Modifier.padding(horizontal = 20.dp).focusRequester(focus))
         val text = query.trim()
         val found = remember(songs, text) { songs.orEmpty().filter { text.isEmpty() || it.title.contains(text, ignoreCase = true) || it.artist.contains(text, ignoreCase = true) } }
-        LazyColumn(Modifier.weight(1f, fill = false).heightIn(min = PAGE_HEIGHT).fillMaxWidth(), contentPadding = PaddingValues(top = 8.dp, bottom = 16.dp)) {
+        val list = rememberLazyListState()
+        LazyColumn(Modifier.weight(1f, fill = false).heightIn(min = PAGE_HEIGHT).fillMaxWidth().fadeEdges(list), list, contentPadding = PaddingValues(top = 8.dp, bottom = 16.dp)) {
             when {
                 songs == null -> item { LoadingBox() }
                 found.isEmpty() -> item { Quiet(stringResource(R.string.plan_song_none), Modifier.padding(top = 8.dp)) }
@@ -455,7 +476,8 @@ internal fun PeoplePage(people: List<Duty>, user: User, enabled: Boolean, onBack
     val title = stringResource(R.string.plan_who_question)
     Column(Modifier.fillMaxWidth().semantics { paneTitle = title }) {
         PageHead(title, onBack)
-        Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(bottom = 8.dp)) {
+        val scroll = rememberScrollState()
+        Column(Modifier.weight(1f, fill = false).fadeEdges(scroll).verticalScroll(scroll).padding(bottom = 8.dp)) {
             people.forEach { PersonLine(it, user, enabled) { onRemove(it) } }
             Row(
                 Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onMore).padding(horizontal = 20.dp, vertical = 8.dp),
@@ -520,7 +542,8 @@ internal fun AskPage(
         val limit = if (query.isBlank()) PEOPLE_SHOWN else PEOPLE_FOUND
         val people = (found.take(limit) + found.filter { p -> picks.any { it.userId == p.id } }).distinct()
         val groups = candidates.groups.filter { it.id !in taken && (query.isBlank() || it.name.contains(query.trim(), ignoreCase = true)) }
-        LazyVerticalGrid(GridCells.Adaptive(82.dp * wide), page, contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 14.dp, bottom = 12.dp)) {
+        val grid = rememberLazyGridState()
+        LazyVerticalGrid(GridCells.Adaptive(82.dp * wide), page.fadeEdges(grid), grid, contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 14.dp, bottom = 12.dp)) {
             items(people, key = { "person ${it.id}" }) { person ->
                 val name = planCandidateName(person)
                 FaceCell(Face(person.id, name, false), short[person.id] ?: name, picks.any { it.userId == person.id }, Modifier.animateItem()) { onToggle(PlanPick(person.id, null, name)) }

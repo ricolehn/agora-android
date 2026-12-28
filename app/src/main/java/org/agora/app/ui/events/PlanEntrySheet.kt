@@ -61,7 +61,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -80,6 +79,7 @@ import org.agora.app.data.planSongs
 import org.agora.app.data.saveProgram
 import org.agora.app.ui.components.ButtonLabel
 import org.agora.app.ui.components.ButtonProgress
+import org.agora.app.ui.components.ClearOfEdges
 import org.agora.app.ui.components.LocalContainer
 import org.agora.app.ui.components.LocalSnackbar
 import org.agora.app.ui.components.PillTabs
@@ -87,6 +87,7 @@ import org.agora.app.ui.components.PrimaryButton
 import org.agora.app.ui.components.SecondaryButton
 import org.agora.app.ui.components.SheetCloseButton
 import org.agora.app.ui.components.SheetFrame
+import org.agora.app.ui.components.fadeEdges
 import org.agora.app.ui.components.rememberActionRunner
 import org.agora.app.ui.components.rememberSheetController
 import org.agora.app.ui.theme.Agora
@@ -358,15 +359,6 @@ internal fun PlanEntrySheet(
 
     val nameFocus = remember { FocusRequester() }
     val asking = confirm
-    val foot = when {
-        asking != null -> PlanFoot.Question(asking)
-        page == EntryPage.Song || page == EntryPage.Key -> PlanFoot.None
-        page == EntryPage.Entry && !editing -> PlanFoot.Add
-        page == EntryPage.Ask && editing && picks.isNotEmpty() -> PlanFoot.Ask
-        dirty && (page == EntryPage.Entry || page == EntryPage.When) -> PlanFoot.Save
-        page == EntryPage.Entry -> PlanFoot.Rest
-        else -> PlanFoot.Done
-    }
 
     val behind by animateFloatAsState(if (asking != null) 0.3f else 1f, tween(200), label = "behind")
     SheetFrame(onDismiss, sheet, room = { with(keyboard) { room() } }) {
@@ -386,14 +378,22 @@ internal fun PlanEntrySheet(
                 if (!runner.busy) confirm = null
             }
         }
+        val foot = when {
+            asking != null -> PlanFoot.Question(asking)
+            page == EntryPage.Song || page == EntryPage.Key || isTight() -> PlanFoot.None
+            page == EntryPage.Entry && !editing -> PlanFoot.Add
+            page == EntryPage.Ask && editing && picks.isNotEmpty() -> PlanFoot.Ask
+            dirty && (page == EntryPage.Entry || page == EntryPage.When) -> PlanFoot.Save
+            page == EntryPage.Entry -> PlanFoot.Rest
+            else -> PlanFoot.Done
+        }
         PagesOverFoot(foot.height, pages = { EntryPages(page, parent, ::back, rest) { shown ->
             when (shown) {
-                EntryPage.Entry -> {
+                EntryPage.Entry -> ClearOfEdges(rememberScrollState()) { scroll ->
                     val title = if (editing) entryName else stringResource(R.string.plan_new_entry)
-                    Column(Modifier.fillMaxWidth().semantics { paneTitle = title }.verticalScroll(rememberScrollState()).padding(top = 6.dp)) {
+                    Column(Modifier.fillMaxWidth().semantics { paneTitle = title }.fadeEdges(scroll).verticalScroll(scroll).padding(top = 6.dp)) {
                         Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 14.dp)) {
-                            if (editing) Text(entryName, style = MaterialTheme.typography.headlineMedium, color = Agora.colors.heading, maxLines = 4, overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f).semantics { heading() })
+                            if (editing) Text(entryName, style = MaterialTheme.typography.headlineMedium, color = Agora.colors.heading, modifier = Modifier.weight(1f).semantics { heading() })
                             else NameField(name, ::rename, nameFocus, { naming = it }, Modifier.weight(1f))
                             if (editing) IconButton(onClick = { keyboard.close(); confirm = PlanConfirm.Delete }, enabled = !runner.busy, modifier = Modifier.padding(start = 8.dp).size(36.dp)) {
                                 Icon(Icons.Outlined.DeleteOutline, stringResource(R.string.plan_delete_entry), Modifier.size(21.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -541,16 +541,17 @@ private fun WhenPage(
     slot: PlanSlot, title: String, inProgram: Boolean, isSong: Boolean, onBack: () -> Unit, onInProgram: (Boolean) -> Unit, onPlace: (Int) -> Unit, onMinutes: (Int) -> Unit
 ) {
     val question = stringResource(R.string.plan_when_question)
-    val scroll = rememberScrollState()
     Column(Modifier.fillMaxWidth().semantics { paneTitle = question }) {
         PageHead(question, onBack)
-        PillTabs(
-            listOf(stringResource(R.string.plan_in_program) to null, stringResource(R.string.plan_whole_event) to null),
-            selected = if (inProgram) 0 else 1, onSelect = { onInProgram(it == 0) }, modifier = Modifier.padding(horizontal = 20.dp)
-        )
-        Box(Modifier.weight(1f, fill = false).padding(top = 10.dp).verticalScroll(scroll)) {
-            PlanOrder(slot, title, whole = !inProgram, stringResource(if (isSong) R.string.plan_during_song else R.string.plan_during_text), scroll, onPlace, onMinutes)
+        AnimatedVisibility(!isTight(), enter = unfold, exit = foldUp) {
+            PillTabs(
+                listOf(stringResource(R.string.plan_in_program) to null, stringResource(R.string.plan_whole_event) to null),
+                selected = if (inProgram) 0 else 1, onSelect = { onInProgram(it == 0) }, modifier = Modifier.padding(horizontal = 20.dp)
+            )
         }
+        PlanOrder(
+            slot, title, whole = !inProgram, stringResource(if (isSong) R.string.plan_during_song else R.string.plan_during_text), onPlace, onMinutes, Modifier.weight(1f, fill = false)
+        )
     }
 }
 
@@ -566,7 +567,7 @@ private fun Question(about: PlanConfirm, entry: String, asked: Boolean, busy: Bo
             style = MaterialTheme.typography.titleMedium, color = Agora.colors.heading, modifier = Modifier.padding(bottom = 14.dp)
         )
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            SecondaryButton(onClick = onCancel, enabled = !busy, modifier = Modifier.weight(1f).height(50.dp)) { Text(stringResource(R.string.cancel)) }
+            SecondaryButton(onClick = onCancel, enabled = !busy, modifier = Modifier.weight(1f).height(50.dp)) { ButtonLabel(stringResource(R.string.cancel)) }
             PrimaryButton(onClick = onConfirm, enabled = !busy, danger = true, modifier = Modifier.weight(1f).height(50.dp)) {
                 if (busy) ButtonProgress() else ButtonLabel(stringResource(if (about is PlanConfirm.Delete) R.string.delete else R.string.remove))
             }

@@ -47,7 +47,6 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
-import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -95,13 +94,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
@@ -138,6 +134,7 @@ import org.agora.app.data.remote.AiTimeoutException
 import org.agora.app.ui.components.AgoraTextField
 import org.agora.app.ui.components.LocalContainer
 import org.agora.app.ui.components.containerViewModel
+import org.agora.app.ui.components.fadeEdges
 import org.agora.app.ui.components.frostSource
 import org.agora.app.ui.components.frostSurface
 import org.agora.app.ui.components.frosted
@@ -728,6 +725,7 @@ private fun ThinkingSteps(steps: List<AiStep>, live: Boolean, expanded: Boolean,
         Column(
             Modifier
                 .padding(start = 6.dp)
+                // What is hidden above or below the window fades out (web: .ai-steps.has-above / .has-below)
                 .then(if (expanded) Modifier else Modifier.heightIn(max = if (screenWidthDp() >= 768) 320.dp else 232.dp).fadeEdges(scroll))
                 // A thin line in the sign's sand on the left
                 .drawBehind { drawRect(rail, size = Size(2.dp.toPx(), size.height)) }
@@ -763,21 +761,6 @@ private fun ThinkingSteps(steps: List<AiStep>, live: Boolean, expanded: Boolean,
         }
     }
 }
-
-/** What is hidden above or below the window fades out (web: .ai-steps.has-above / .has-below). */
-private fun Modifier.fadeEdges(scroll: ScrollState): Modifier =
-    graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }.drawWithContent {
-        drawContent()
-        val fade = 26.dp.toPx()
-        if (scroll.value > 2) drawRect(
-            Brush.verticalGradient(listOf(Color.Transparent, Color.Black), endY = fade),
-            size = Size(size.width, fade), blendMode = BlendMode.DstIn
-        )
-        if (scroll.maxValue - scroll.value in 3 until Int.MAX_VALUE) drawRect(
-            Brush.verticalGradient(listOf(Color.Black, Color.Transparent), startY = size.height - fade, endY = size.height),
-            topLeft = Offset(0f, size.height - fade), size = Size(size.width, fade), blendMode = BlendMode.DstIn
-        )
-    }
 
 /** The size of the steps (web: .ai-thinking-content). */
 @Composable

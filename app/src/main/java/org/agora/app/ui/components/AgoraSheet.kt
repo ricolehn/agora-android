@@ -216,7 +216,7 @@ fun RowScope.SheetActions(
     destructive: Boolean = false,
     confirmIcon: ImageVector? = null
 ) {
-    SecondaryButton(onClick = onCancel, modifier = Modifier.weight(1f).height(46.dp)) { Text(stringResource(R.string.cancel)) }
+    SecondaryButton(onClick = onCancel, modifier = Modifier.weight(1f).height(46.dp)) { ButtonLabel(stringResource(R.string.cancel)) }
     PrimaryButton(onClick = onConfirm, enabled = enabled && !busy, danger = destructive, modifier = Modifier.weight(1f).height(46.dp)) {
         if (busy) ButtonProgress() else ButtonLabel(confirmLabel, confirmIcon)
     }

@@ -5,6 +5,7 @@ import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.text.TextAutoSize
+import androidx.compose.foundation.text.modifiers.TextAutoSizeLayoutScope
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.BorderStroke
@@ -78,15 +79,20 @@ import com.mikepenz.markdown.m3.markdownColor
 import com.mikepenz.markdown.m3.markdownTypography
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import org.agora.app.R
 import org.agora.app.ui.settings.openInBrowser
@@ -131,13 +137,38 @@ fun CapsLabel(text: String, modifier: Modifier = Modifier, color: Color = Materi
         color = color,
         style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp),
         maxLines = 1,
-        overflow = TextOverflow.Ellipsis
+        overflow = TextOverflow.Ellipsis,
+        autoSize = FitLabel(MaterialTheme.typography.labelMedium.fontSize)
     )
+}
+
+/**
+ * A label in one line keeps its [size] as long as it fits. Where it does not, with a large font or a long word, it gets
+ * smaller instead of being cut, but stays readable. [widest]: labels that belong together go by the widest of them, in
+ * pixels at the full size.
+ */
+internal data class FitLabel(val size: TextUnit, val widest: Int = 0) : TextAutoSize {
+    override fun TextAutoSizeLayoutScope.getFontSize(constraints: Constraints, text: AnnotatedString): TextUnit {
+        var fitting = size
+        // Once more with the smaller size: not everything follows it, the space between the letters does not
+        repeat(2) {
+            val laid = performLayout(constraints, text, fitting).multiParagraph
+            val width = maxOf(laid.intrinsics.maxIntrinsicWidth, widest * (fitting.value / size.value), 1f)
+            val fit = minOf(constraints.maxWidth / width, constraints.maxHeight / laid.height)
+            if (fit >= 1f) return fitting
+            fitting = (fitting.toPx() * fit * 0.99f).coerceAtLeast(minOf(10.dp.toPx(), size.toPx())).toSp()
+        }
+        return fitting
+    }
 }
 
 /** Segmented pill tabs (`.pill-tabs`): grey track, white raised thumb. */
 @Composable
 fun PillTabs(options: List<Pair<String, ImageVector?>>, selected: Int, onSelect: (Int) -> Unit, modifier: Modifier = Modifier) {
+    val style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.5.sp)
+    val measurer = rememberTextMeasurer()
+    val labels = options.map { it.first }
+    val widest = remember(measurer, labels, style) { labels.maxOfOrNull { measurer.measure(it, style.copy(fontWeight = FontWeight.SemiBold)).size.width } ?: 0 }
     Row(
         modifier
             .fillMaxWidth()
@@ -166,8 +197,8 @@ fun PillTabs(options: List<Pair<String, ImageVector?>>, selected: Int, onSelect:
                     Spacer(Modifier.width(6.dp))
                 }
                 Text(
-                    label, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.5.sp, fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium)
+                    label, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis, autoSize = FitLabel(style.fontSize, widest),
+                    style = style.copy(fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium)
                 )
             }
         }
@@ -254,7 +285,9 @@ fun ButtonLabel(text: String, icon: ImageVector? = null) {
         Icon(icon, null, Modifier.size(18.dp))
         Spacer(Modifier.width(8.dp))
     }
-    Text(text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    // The line is only as high as its letters need, so a large font has room in a button of a fixed height
+    val style = LocalTextStyle.current.copy(lineHeight = 1.25.em)
+    Text(text, maxLines = 1, overflow = TextOverflow.Ellipsis, style = style, autoSize = FitLabel(style.fontSize))
 }
 
 /**
@@ -419,7 +452,8 @@ fun SearchField(value: String, onValueChange: (String) -> Unit, placeholder: Str
                 Icon(Icons.Outlined.Search, null, Modifier.size(20.dp), tint = scheme.onSurfaceVariant)
                 Spacer(Modifier.width(10.dp))
                 Box(Modifier.weight(1f)) {
-                    if (value.isEmpty()) Text(placeholder, style = MaterialTheme.typography.bodyLarge, color = scheme.onSurfaceVariant.copy(alpha = 0.8f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (value.isEmpty()) Text(placeholder, style = MaterialTheme.typography.bodyLarge, color = scheme.onSurfaceVariant.copy(alpha = 0.8f), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        autoSize = FitLabel(MaterialTheme.typography.bodyLarge.fontSize))
                     inner()
                 }
                 if (value.isNotEmpty()) Icon(
