@@ -10,6 +10,7 @@ import org.agora.app.data.model.AgoraEvent
 import org.agora.app.data.model.Candidate
 import org.agora.app.data.model.Duty
 import org.agora.app.ui.events.PlanClash
+import org.agora.app.ui.events.PlanCommit
 import org.agora.app.ui.events.PlanKey
 import org.agora.app.ui.events.PlanSlotItem
 import org.agora.app.ui.events.planAndList
@@ -18,8 +19,10 @@ import org.agora.app.ui.events.planCommit
 import org.agora.app.ui.events.planDelete
 import org.agora.app.ui.events.planEntryItem
 import org.agora.app.ui.events.planHasStart
+import org.agora.app.ui.events.planItemTask
 import org.agora.app.ui.events.planKey
 import org.agora.app.ui.events.planKeys
+import org.agora.app.ui.events.planKnown
 import org.agora.app.ui.events.planMatchingSongs
 import org.agora.app.ui.events.planMatchingSuggestions
 import org.agora.app.ui.events.planPlaceOf
@@ -177,14 +180,31 @@ class PlanEntryLogicTest {
     }
 
     @Test
+    fun aNameFindsItsTaskAndWhereThatIs() {
+        fun find(name: String, items: List<ProgramItem> = this.items) = planKnown(items, roles, songs, missing, name).let { it.task to it.places.map { item -> item.id } }
+        assertEquals("Aufbau" to emptyList<String>(), find("aufbau"))
+        // The task of two songs, and one of them by its title: whoever joins is there for both
+        assertEquals("Lobpreis" to listOf("p2", "p3"), find("Lobpreis"))
+        assertEquals("Lobpreis" to listOf("p2", "p3"), find("tochter zion"))
+        // In the order without a task so far: an item, and what one has under "who" as text only
+        assertEquals(null to listOf("p7"), find("Konzert des Gospelchors"))
+        assertEquals(null to listOf("p4"), find("Kinderkirche"))
+        // An item that only has the task's name is on another task, and stands for that one where there is no such task
+        assertEquals("Aufbau" to emptyList<String>(), find("Aufbau", items + namesake))
+        assertEquals("Technik" to listOf("p9"), find("Mikrofone", items + ProgramItem("p9", "Mikrofone", 10, "Technik")))
+        assertEquals(null to emptyList<String>(), find("Garderobe"))
+        assertEquals(null to emptyList<String>(), find(""))
+    }
+
+    @Test
     fun aNameThePlanHasSaysWhatAddingDoes() {
-        fun clash(name: String, inProgram: Boolean) = planClash(items, roles, songs, missing, name, inProgram)
+        fun clash(name: String, inProgram: Boolean) = planClash(planKnown(items, roles, songs, missing, name), inProgram)
         assertEquals(PlanClash.JoinsTask, clash("aufbau", false))
         assertEquals(PlanClash.TaskIntoOrder, clash("Aufbau", true))
-        assertEquals(PlanClash.MovesInOrder, clash("Andacht", true))
-        assertEquals(PlanClash.LeavesOrder, clash("Andacht", false))
-        // Lobpreis is the task of the songs, which stand in the order
-        assertEquals(PlanClash.MovesInOrder, clash("Lobpreis", true))
+        listOf("Andacht", "Lobpreis", "Tochter Zion", "Kinderkirche").forEach { name ->
+            assertEquals(name, PlanClash.JoinsTask, clash(name, false))
+            assertEquals(name, PlanClash.OnceMore, clash(name, true))
+        }
         assertEquals(PlanClash.None, clash("Garderobe", true))
         assertEquals(PlanClash.None, clash("", false))
     }
@@ -223,19 +243,48 @@ class PlanEntryLogicTest {
     }
 
     @Test
-    fun aNewEntryMovesTheItemItStandsFor() {
-        // "Andacht" stands in the order: it moves to the start with the card's duration and keeps its who
-        val moved = new("Andacht", inProgram = true, asking = false, position = 0, minutes = 20).program!!
-        assertEquals(7, moved.size)
-        assertEquals(items.first { it.id == "p6" }.copy(minutes = 20), moved.first())
-        // During the event it leaves the order and stays as a task
-        new("Andacht", inProgram = false, asking = false).let {
-            assertTrue(it.emptyTask)
-            assertEquals(items.filter { item -> item.id != "p6" }, it.program)
+    fun aNewEntryLeavesTheOrderAsItIs() {
+        /** Where the plan shows whoever is asked with the entry. */
+        fun PlanCommit.shown() = (program ?: items).filter { planItemTask(it, roles + roleName, songs, missing) == roleName }
+        // Everything the plan has a name for: its titles, its tasks and what is under "who" as text only
+        val names = (titles + roles + items.map { it.who } + "Garderobe").filter { it.isNotBlank() }.distinctBy { it.lowercase() }
+        names.forEach { name ->
+            val places = planKnown(items, roles, songs, missing, name).places
+            // Without a place nothing in the order changes, and whoever is asked is where the sheet says
+            new(name, inProgram = false, asking = true).let {
+                assertNull(name, it.program)
+                assertEquals(name, places, it.shown())
+            }
+            // With a place it comes in as one more, and is there for the same people
+            new(name, inProgram = true, asking = true, position = 0).let {
+                assertEquals(name, items, it.program!!.drop(1))
+                assertEquals(name, it.program!!.take(1) + places, it.shown())
+            }
+            // Nobody asked: an empty task only where the plan has nothing of the name
+            new(name, inProgram = false, asking = false).let {
+                assertNull(name, it.program)
+                assertEquals(name, name == "Garderobe", it.emptyTask)
+            }
         }
     }
 
-    private fun edit(id: String?, role: String?, inProgram: Boolean, position: Int, minutes: Int?, key: String = "", note: String = "", items: List<ProgramItem> = this.items): org.agora.app.ui.events.PlanCommit {
+    @Test
+    fun aNameInTheOrderComesInOnceMore() {
+        // One more item for the band: the task of the songs, which stay where they are
+        val worship = new("lobpreis", inProgram = true, asking = false, position = 3).program!!
+        assertEquals(ProgramItem(title = "lobpreis", minutes = 10, who = "Lobpreis"), worship[3])
+        assertEquals(items, worship.filterIndexed { i, _ -> i != 3 })
+        // The same song again, in another key and with the same people; the first one keeps its own
+        val again = new("Tochter Zion", inProgram = true, asking = false, minutes = 5, song = songs[1], key = "A", note = "Alle Strophen").program!!
+        assertEquals(items + ProgramItem(title = "", minutes = 5, who = "Lobpreis", songId = "s2", songKey = "A", note = "Alle Strophen"), again)
+        // Another song of the same title is a song of its own
+        val other = PlanSong("s9", "Tochter Zion", "", "C")
+        assertEquals("s9", new("Tochter Zion", inProgram = true, asking = false, minutes = 5, song = other).program!!.last().songId)
+        // Without a task so far there is nobody to bring along
+        assertEquals(items + ProgramItem(title = "Andacht", minutes = 10), new("Andacht", inProgram = true, asking = false).program)
+    }
+
+    private fun edit(id: String?, role: String?, inProgram: Boolean, position: Int, minutes: Int?, key: String = "", note: String = "", items: List<ProgramItem> = this.items): PlanCommit {
         val item = items.firstOrNull { it.id == id }
         val entry = role ?: item!!.title
         return planCommit(items, roles, songs, missing, item = item, role = role, editing = true, entry = entry, song = null,

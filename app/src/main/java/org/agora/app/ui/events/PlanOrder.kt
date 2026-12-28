@@ -61,9 +61,13 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -129,12 +133,12 @@ private val BlockShape = RoundedCornerShape(18.dp)
  * "Wann" of an entry: the order as it will be, quiet lines with their times and the entry among them as the only
  * coloured block. Dragged with the finger the block takes the place it is let go at, the others make room and count
  * their times anew; a tap on another line puts it there. How long it takes is set on the block itself. An entry during
- * the [whole] event covers the whole order instead ([wholeText] says so), until a line is tapped. A long order scrolls:
- * a block dragged to its edge moves it along.
+ * the [whole] event covers the whole order instead ([wholeText] says so), or only the lines it is [at] already, until a
+ * line is tapped. A long order scrolls: a block dragged to its edge moves it along.
  */
 @Composable
 internal fun PlanOrder(
-    slot: PlanSlot, title: String, whole: Boolean, wholeText: String, onPlace: (Int) -> Unit, onMinutes: (Int) -> Unit, modifier: Modifier = Modifier
+    slot: PlanSlot, title: String, whole: Boolean, wholeText: String, at: Set<Int>, onPlace: (Int) -> Unit, onMinutes: (Int) -> Unit, modifier: Modifier = Modifier
 ) {
     val haptics = LocalHapticFeedback.current
     val scroll = rememberScrollState()
@@ -247,7 +251,7 @@ internal fun PlanOrder(
         content = {
             slot.others.forEachIndexed { i, item ->
                 key(i) {
-                    OrderLine(item) {
+                    OrderLine(item, cover = { if (i in at) cover else 0f }) {
                         haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
                         onPlace(if (whole) i else planPlaceOf(i, slot.place))
                     }
@@ -255,7 +259,7 @@ internal fun PlanOrder(
             }
             EntryBlock(slot, title, if (whole) wholeText else null, lifted = dragged, typing, onPlace, onMinutes, Modifier.onFocusChanged { typing = it.hasFocus })
             Box(Modifier.graphicsLayer { alpha = if (count == 0) 1f - cover else 1f }) { OrderEnd(slot) }
-            Box(Modifier.padding(horizontal = 12.dp).clip(BlockShape).background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f)))
+            Box(Modifier.padding(horizontal = 12.dp).clip(BlockShape).background(shade()))
         },
         // The keyboard takes from the page, the block goes along in the same frame
         modifier = modifier.fillMaxWidth().padding(top = 6.dp).fadeEdges(scroll).onSizeChanged { follow() }.verticalScroll(scroll).padding(top = ABOVE)
@@ -295,7 +299,7 @@ internal fun PlanOrder(
         val covered = lerp(block.height, if (count == 0) block.height else height, cover)
         val ground = measurables[count + 2].measure(Constraints.fixed(constraints.maxWidth, covered))
         layout(constraints.maxWidth, height) {
-            if (cover > 0f) ground.place(0, top.roundToInt(), zIndex = -1f)
+            if (cover > 0f && at.isEmpty()) ground.place(0, top.roundToInt(), zIndex = -1f)
             lines.forEachIndexed { i, placeable -> placeable.place(0, i * rowHeight + (room[i].value * block.height).roundToInt()) }
             end.place(0, count * rowHeight + block.height)
             block.place(0, top.roundToInt(), zIndex = 1f)
@@ -303,12 +307,22 @@ internal fun PlanOrder(
     }
 }
 
-/** Another item of the order: its time (its place without one) and its title, quiet; a tap puts the entry there. */
+/** What the entry covers in the order without a place of its own: a shade of its block. */
 @Composable
-private fun OrderLine(item: PlanSlotItem, onTap: () -> Unit) {
+private fun shade() = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f)
+
+/** Another item of the order: its time (its place without one) and its title, quiet; a tap puts the entry there. [cover]: how much of the entry's shade is on it. */
+@Composable
+private fun OrderLine(item: PlanSlotItem, cover: () -> Float, onTap: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
+    val shade = shade()
     Row(
-        Modifier.fillMaxWidth().clickable(onClickLabel = stringResource(R.string.plan_put_here), role = Role.Button, onClick = onTap).padding(horizontal = 20.dp),
+        Modifier.fillMaxWidth().clickable(onClickLabel = stringResource(R.string.plan_put_here), role = Role.Button, onClick = onTap)
+            .drawBehind {
+                val (side, gap) = 12.dp.toPx() to 2.dp.toPx()
+                drawRoundRect(shade, Offset(side, gap), Size(size.width - 2 * side, size.height - 2 * gap), CornerRadius(12.dp.toPx()), alpha = cover().coerceIn(0f, 1f))
+            }
+            .padding(horizontal = 20.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(item.time ?: "${item.place}.", style = timeStyle(), color = scheme.onSurfaceVariant, maxLines = 1, modifier = Modifier.width(timeWidth()))

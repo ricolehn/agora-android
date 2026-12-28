@@ -11,6 +11,7 @@
     <string name="plan_ask_more">Weitere anfragen</string>
     <string name="plan_in_program">Im Ablauf</string>
     <string name="plan_whole_event">Ganzes Event</string>
+    <string name="plan_as_is">Wie bisher</string>
     <string name="plan_key">Tonart</string>
     <string name="plan_note_ph">Notiz hinzufügen</string>
     <string name="plan_open_short">offen</string>
@@ -35,10 +36,10 @@
     <string name="plan_save_failed">Der Ablauf konnte nicht gespeichert werden</string>
 
     <!-- Das Blatt eines Eintrags, neu oder bestehend: sein Name, darunter Zeilen, die sich zu einer eigenen Seite öffnen (Wer, Wann, Tonart), und die Notiz -->
-    <string name="plan_merge_during">Gibt es schon – wer dazukommt, wird dort ergänzt.</string>
+    <string name="plan_merge_join">Gibt es schon – wer dazukommt, wird dort ergänzt.</string>
     <string name="plan_merge_into_order">Gibt es schon als Aufgabe – rückt mit allen, die dabei sind, in den Ablauf.</string>
-    <string name="plan_merge_move">Steht schon im Ablauf – rückt an die neue Stelle.</string>
-    <string name="plan_merge_out">Steht schon im Ablauf – wird stattdessen eine Aufgabe für das ganze Event.</string>
+    <string name="plan_merge_again">Steht schon im Ablauf – kommt noch einmal dazu.</string>
+    <string name="plan_merge_again_all">Steht schon im Ablauf – kommt mit allen, die dabei sind, noch einmal dazu.</string>
     <string name="plan_who_question">Wer hilft?</string>
     <string name="plan_when_question">Wann?</string>
     <string name="plan_song_choose">Lied aussuchen</string>
@@ -53,6 +54,7 @@
     <string name="plan_nobody_found">Niemand gefunden</string>
     <string name="plan_everyone_on">Alle sind schon dabei</string>
     <string name="plan_and_list">%1$s und %2$s</string>
+    <string name="plan_quoted">„%1$s“</string>
     <string name="plan_who_text">Im Ablauf steht „%1$s“, aber nur als Text. Wer hier ausgewählt wird, bekommt eine Anfrage.</string>
     <string name="plan_who_text_sub">nur als Text, ohne Anfrage</string>
     <string name="plan_state_confirmed">zugesagt</string>
@@ -86,11 +88,15 @@
     <string name="plan_duration_field">Dauer in Minuten</string>
     <string name="plan_during_text">Ohne feste Uhrzeit, für das ganze Event.</string>
     <string name="plan_during_song">Ohne Platz im Ablauf wird das Lied eine Aufgabe für das ganze Event, ohne Uhrzeit und Tonart.</string>
+    <string name="plan_during_known">Wer dazukommt, hilft dort, wo es schon im Ablauf steht.</string>
     <string name="plan_when_range">%1$s – %2$s Uhr</string>
     <string name="plan_when_place">%1$d. im Ablauf</string>
     <string name="plan_when_whole">Während des ganzen Events</string>
+    <string name="plan_when_as_is">Wie bisher im Ablauf</string>
     <string name="plan_when_first">ganz am Anfang</string>
     <string name="plan_when_after">nach „%1$s“</string>
+    <string name="plan_when_with">bei %1$s</string>
+    <string name="plan_when_with_many">bei %1$d Einträgen</string>
     <string name="plan_no_duration">ohne Dauer</string>
 
     <string name="plan_key_original_is">Original: %1$s</string>
