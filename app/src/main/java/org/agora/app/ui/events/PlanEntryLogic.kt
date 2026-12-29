@@ -184,6 +184,10 @@ internal fun planAndList(names: List<String>, pair: (String, String) -> String):
     else -> pair(names.dropLast(1).joinToString(", "), names.last())
 }
 
+/** The items of the order that show the people of the task [name], also as long as nobody is on it. */
+internal fun planPlaces(items: List<ProgramItem>, roles: List<String>, songs: List<PlanSong>, missingSong: String, name: String): List<ProgramItem> =
+    items.filter { planSameName(planItemTask(it, roles + name, songs, missingSong), name) }
+
 /**
  * What the plan already has under the name of a new entry: the [task] whoever is picked joins (null: none so far) and the
  * [places] of the order where its people are. A song or an item is known by its title too, and stands for the task it is on.
@@ -192,12 +196,9 @@ internal data class PlanKnown(val task: String?, val places: List<ProgramItem>)
 
 internal fun planKnown(items: List<ProgramItem>, roles: List<String>, songs: List<PlanSong>, missingSong: String, entry: String): PlanKnown {
     if (entry.isBlank()) return PlanKnown(null, emptyList())
-    fun taskOf(item: ProgramItem, roles: List<String>) = planItemTask(item, roles, songs, missingSong)
     val task = roles.firstOrNull { planSameName(it, entry) }
-        ?: items.filter { planSameName(planItemTitle(it, songs, missingSong), entry) }.firstNotNullOfOrNull { taskOf(it, roles) }
-    // Without a task so far, whoever is asked shows wherever the order has the name
-    val all = if (task == null) roles + entry else roles
-    return PlanKnown(task, items.filter { taskOf(it, all) == (task ?: entry) })
+        ?: items.filter { planSameName(planItemTitle(it, songs, missingSong), entry) }.firstNotNullOfOrNull { planItemTask(it, roles, songs, missingSong) }
+    return PlanKnown(task, planPlaces(items, roles, songs, missingSong, task ?: entry))
 }
 
 /** How a new entry meets what the plan already has under its name (the sheet says what adding it does). Nothing in the order moves for it. */
@@ -238,9 +239,19 @@ internal fun planEntryItem(items: List<ProgramItem>, roles: List<String>, songs:
 internal data class PlanCommit(val roleName: String, val hasTask: Boolean, val emptyTask: Boolean, val program: List<ProgramItem>?)
 
 /**
+ * The task an [item] of the order becomes for the whole event: the one it is on ([role]) with everyone on it, or one by its
+ * title while other items are on that, where everyone stays. null: the order has that name elsewhere too, only the item goes.
+ */
+internal fun planDuringTask(items: List<ProgramItem>, roles: List<String>, songs: List<PlanSong>, missingSong: String, item: ProgramItem, role: String?): String? {
+    val others = items.filter { it.id != item.id }
+    return listOfNotNull(role, planItemTitle(item, songs, missingSong)).firstOrNull { it.isNotBlank() && planPlaces(others, roles, songs, missingSong, it).isEmpty() }
+}
+
+/**
  * Saving a new entry or an existing one ([editing]: [item] of the order and/or its task [role]). The item of an existing
- * entry is updated and moved to [position], or leaves the order. A new entry only ever adds: an item of its own at
- * [position], or people to the task it names (see [planKnown]). [asking]: people are asked with it.
+ * entry is updated and moved to [position], or leaves the order and becomes a task of the event (see [planDuringTask]). A
+ * new entry only ever adds: an item of its own at [position], or people to the task it names (see [planKnown]). [asking]:
+ * people are asked with it.
  */
 internal fun planCommit(
     items: List<ProgramItem>,
@@ -260,11 +271,16 @@ internal fun planCommit(
     asking: Boolean
 ): PlanCommit {
     val known = if (editing) null else planKnown(items, roles, songs, missingSong, entry)
-    val roleName = role ?: known?.task ?: roles.firstOrNull { planSameName(it, entry) } ?: entry
+    val during = if (item != null && !inProgram) planDuringTask(items, roles, songs, missingSong, item, role) else null
+    val roleName = during ?: role ?: known?.task ?: roles.firstOrNull { planSameName(it, entry) } ?: entry
     val hasTask = roles.any { planSameName(it, roleName) }
     // An item whose "who" is plain text keeps it: an empty task under its title would take the text's place in its row
     val textWho = item != null && role == null && item.who.isNotBlank()
-    val open = if (known != null) !inProgram && known.places.isEmpty() else !inProgram || !textWho
+    val open = when {
+        known != null -> !inProgram && known.places.isEmpty()
+        inProgram -> !textWho
+        else -> during != null
+    }
     val emptyTask = open && !asking && !hasTask
     val next = items.filter { it.id != item?.id }.toMutableList()
     if (inProgram) {

@@ -12,6 +12,7 @@
     <string name="plan_in_program">Im Ablauf</string>
     <string name="plan_whole_event">Ganzes Event</string>
     <string name="plan_as_is">Wie bisher</string>
+    <string name="plan_no_place">Ohne Platz</string>
     <string name="plan_key">Tonart</string>
     <string name="plan_note_ph">Notiz hinzufügen</string>
     <string name="plan_open_short">offen</string>
@@ -87,12 +88,14 @@
     <string name="plan_minutes_unit">Min.</string>
     <string name="plan_duration_field">Dauer in Minuten</string>
     <string name="plan_during_text">Ohne feste Uhrzeit, für das ganze Event.</string>
-    <string name="plan_during_song">Ohne Platz im Ablauf wird das Lied eine Aufgabe für das ganze Event, ohne Uhrzeit und Tonart.</string>
+    <string name="plan_during_song">Wird eine Aufgabe für das ganze Event, ohne Uhrzeit und Tonart.</string>
     <string name="plan_during_known">Wer dazukommt, hilft dort, wo es schon im Ablauf steht.</string>
+    <string name="plan_during_elsewhere">Bleibt an anderer Stelle im Ablauf, nur dieser Platz fällt weg.</string>
     <string name="plan_when_range">%1$s – %2$s Uhr</string>
     <string name="plan_when_place">%1$d. im Ablauf</string>
     <string name="plan_when_whole">Während des ganzen Events</string>
     <string name="plan_when_as_is">Wie bisher im Ablauf</string>
+    <string name="plan_when_elsewhere">Nur noch an anderer Stelle im Ablauf</string>
     <string name="plan_when_first">ganz am Anfang</string>
     <string name="plan_when_after">nach „%1$s“</string>
     <string name="plan_when_with">bei %1$s</string>

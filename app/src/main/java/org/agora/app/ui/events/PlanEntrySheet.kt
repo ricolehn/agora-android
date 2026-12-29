@@ -1,6 +1,7 @@
 package org.agora.app.ui.events
 
 import androidx.activity.compose.BackHandler
+import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SizeTransform
@@ -213,6 +214,23 @@ internal fun PlanEntrySheet(
     val people = event.duties.filter { d -> taskName != null && planSameName(d.roleName, taskName) && d.planHasAssignee() }
     // What deleting the entry does: the question says it, and "Löschen" does it
     val deletion = planDelete(items, roles, songList, missingSong, item, role)
+    // Who stays all the same when the entry goes or becomes a task of its own: whoever other entries need
+    val whoStays = deletion.sharing.takeIf { people.isNotEmpty() && it.isNotEmpty() }?.let {
+        if (it.size == 1) stringResource(R.string.plan_delete_stays, planItemTitle(it.single(), songList, missingSong)) else stringResource(R.string.plan_delete_stays_many, it.size)
+    }
+    // Without a place of its own an entry is a task of the whole event, or where the order has its name already
+    val during = item?.let { planDuringTask(items, roles, songList, missingSong, it, role) }
+    val others = items.filter { it.id != item?.id }
+    val there = when {
+        !editing -> known.places
+        item != null && during == null -> planPlaces(others, roles, songList, missingSong, entryName)
+        else -> emptyList()
+    }
+    val noPlace = when {
+        there.isEmpty() -> if (isSong) NoPlace.Song else NoPlace.Task
+        editing -> NoPlace.Elsewhere
+        else -> NoPlace.AsItIs
+    }
     val textWho = item?.who?.takeIf { editing && role == null && it.isNotBlank() && !planSameName(it, entryName) }
     val persons = picks.count { !it.group }
     val groups = picks.filter { it.group }
@@ -479,11 +497,11 @@ internal fun PlanEntrySheet(
                         EntryRow(
                             Icons.Outlined.Schedule, stringResource(R.string.plan_when_question),
                             when {
-                                !inProgram -> stringResource(if (known.places.isEmpty()) R.string.plan_when_whole else R.string.plan_when_as_is)
+                                !inProgram -> stringResource(noPlace.answer)
                                 timed -> stringResource(R.string.plan_when_range, slot.start.orEmpty(), slot.end.orEmpty())
                                 else -> stringResource(R.string.plan_when_place, slot.place + 1)
                             },
-                            if (!inProgram) whereItIs() else listOfNotNull(
+                            if (!inProgram) whoStays ?: whereItIs() else listOfNotNull(
                                 slot.after?.let { stringResource(R.string.plan_when_after, it) } ?: stringResource(R.string.plan_when_first),
                                 when { timed -> null; slot.minutes > 0 -> stringResource(R.string.plan_minutes, slot.minutes); else -> stringResource(R.string.plan_no_duration) }
                             ).joinToString(" · "),
@@ -507,10 +525,12 @@ internal fun PlanEntrySheet(
                     candidates, rememberLast(data.events, live), rememberLast(people, live), rememberLast(picks.toList(), live),
                     rememberLast(textWho, live)?.let { stringResource(R.string.plan_who_text, it) }, ::back, ::togglePick
                 )
-                EntryPage.When -> WhenPage(slot, (orderName.takeIf { inProgram } ?: entryName).ifBlank { stringResource(R.string.plan_new_entry) }, inProgram, isSong,
-                    at = known.places.map { items.indexOf(it) }.toSet(), ::back,
+                EntryPage.When -> WhenPage(
+                    slot, ((if (inProgram) null else during) ?: orderName ?: entryName).ifBlank { stringResource(R.string.plan_new_entry) },
+                    inProgram, noPlace, whoStays, at = there.map { others.indexOf(it) }.toSet(), ::back,
                     onInProgram = { inProgram = it; whenTouched = true }, onPlace = { position = it; inProgram = true; whenTouched = true },
-                    onMinutes = { minutes = it.takeIf { m -> m > 0 }; whenTouched = true })
+                    onMinutes = { minutes = it.takeIf { m -> m > 0 }; whenTouched = true }
+                )
                 EntryPage.Key -> KeyPage(shownKey, origKey, ::back) { key = it; open(EntryPage.Entry) }
             }
         } }, foot = { AnimatedContent(
@@ -547,17 +567,13 @@ internal fun PlanEntrySheet(
                         }
                         is PlanFoot.Question -> {
                             // An entry goes by the name it has in the plan, someone is taken off its task
-                            val staying = if (now.about is PlanConfirm.Delete && people.isNotEmpty()) deletion.sharing else emptyList()
+                            val stays = whoStays.takeIf { now.about is PlanConfirm.Delete }
                             Question(
                                 when (val about = now.about) {
                                     is PlanConfirm.Remove -> stringResource(R.string.plan_remove_confirm, planDutyName(about.duty, null), entryName)
-                                    PlanConfirm.Delete -> stringResource(if (people.isEmpty() || staying.isNotEmpty()) R.string.plan_delete_confirm_only else R.string.plan_delete_confirm, orderName ?: entryName)
+                                    PlanConfirm.Delete -> stringResource(if (people.isEmpty() || stays != null) R.string.plan_delete_confirm_only else R.string.plan_delete_confirm, orderName ?: entryName)
                                 },
-                                when (staying.size) {
-                                    0 -> null
-                                    1 -> stringResource(R.string.plan_delete_stays, planItemTitle(staying.single(), songList, missingSong))
-                                    else -> stringResource(R.string.plan_delete_stays_many, staying.size)
-                                },
+                                stays,
                                 stringResource(if (now.about is PlanConfirm.Delete) R.string.delete else R.string.remove), waiting,
                                 onCancel = { confirm = null }, onConfirm = { confirmed(now.about) }
                             )
@@ -587,28 +603,38 @@ private fun PagesOverFoot(height: Dp?, pages: @Composable () -> Unit, foot: @Com
     }
 }
 
+/** What "Wann" says of an entry without a place of its own in the order: the [tab] for it, the [answer] in its row and the [text] of the page. */
+private enum class NoPlace(@StringRes val tab: Int, @StringRes val answer: Int, @StringRes val text: Int) {
+    /** During the whole event. */
+    Task(R.string.plan_whole_event, R.string.plan_when_whole, R.string.plan_during_text),
+    Song(R.string.plan_whole_event, R.string.plan_when_whole, R.string.plan_during_song),
+
+    /** A new entry whose name the order has already: whoever is picked helps there. */
+    AsItIs(R.string.plan_as_is, R.string.plan_when_as_is, R.string.plan_during_known),
+
+    /** An item whose name the order has elsewhere too: it cannot be a task of the event, only this place goes. */
+    Elsewhere(R.string.plan_no_place, R.string.plan_when_elsewhere, R.string.plan_during_elsewhere)
+}
+
 /**
- * "Wann": in the order, at the place and with the duration set right there, or during the whole event ([PlanOrder] shows
- * both). A new entry whose name the order has already is there ([at]) without a place of its own.
+ * "Wann": in the order, at the place and with the duration set right there, or without a place of its own, for the whole
+ * event or [at] the lines that have its name already ([PlanOrder] shows both). [stays]: who stays for other entries then.
  */
 @Composable
 private fun WhenPage(
-    slot: PlanSlot, title: String, inProgram: Boolean, isSong: Boolean, at: Set<Int>, onBack: () -> Unit, onInProgram: (Boolean) -> Unit, onPlace: (Int) -> Unit, onMinutes: (Int) -> Unit
+    slot: PlanSlot, title: String, inProgram: Boolean, noPlace: NoPlace, stays: String?, at: Set<Int>,
+    onBack: () -> Unit, onInProgram: (Boolean) -> Unit, onPlace: (Int) -> Unit, onMinutes: (Int) -> Unit
 ) {
     val question = stringResource(R.string.plan_when_question)
-    val known = at.isNotEmpty()
     Column(Modifier.fillMaxWidth().semantics { paneTitle = question }) {
         PageHead(question, onBack)
         AnimatedVisibility(!isTight(), enter = unfold, exit = foldUp) {
             PillTabs(
-                listOf(stringResource(R.string.plan_in_program) to null, stringResource(if (known) R.string.plan_as_is else R.string.plan_whole_event) to null),
+                listOf(stringResource(R.string.plan_in_program) to null, stringResource(noPlace.tab) to null),
                 selected = if (inProgram) 0 else 1, onSelect = { onInProgram(it == 0) }, modifier = Modifier.padding(horizontal = 20.dp)
             )
         }
-        PlanOrder(
-            slot, title, whole = !inProgram, stringResource(when { known -> R.string.plan_during_known; isSong -> R.string.plan_during_song; else -> R.string.plan_during_text }),
-            at, onPlace, onMinutes, Modifier.weight(1f, fill = false)
-        )
+        PlanOrder(slot, title, whole = !inProgram, listOfNotNull(stringResource(noPlace.text), stays).joinToString(" "), at, onPlace, onMinutes, Modifier.weight(1f, fill = false))
     }
 }
 
