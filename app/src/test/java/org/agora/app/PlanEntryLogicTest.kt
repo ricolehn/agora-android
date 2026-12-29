@@ -321,6 +321,39 @@ class PlanEntryLogicTest {
         assertNull(edit("p1", "Punschstand", inProgram = true, position = 0, minutes = 30).program)
     }
 
+    /** What goes from the order to the whole event does not get lost, also where other items are on its task or have its name. */
+    @Test
+    fun whatLeavesTheOrderStaysInThePlan() {
+        val order = items + listOf(
+            ProgramItem("x1", "Lobpreis", 10, ""), ProgramItem("x2", "", 5, "Lobpreis", songId = "s2"), ProgramItem("x3", "Andacht", 10, ""),
+            namesake.copy(id = "x4"), ProgramItem("x5", "Mikrofone", 10, "Technik")
+        )
+        // The task of the whole event each one is afterwards, null where the order still has its name
+        val during = order.associate { item ->
+            val saved = edit(item.id, planItemTask(item, roles, songs, missing), inProgram = false, position = 0, minutes = 5, items = order)
+            val rest = saved.program!!
+            assertEquals(item.id, order - item, rest)
+            // The others are on the same tasks as before
+            val tasks = roles + listOfNotNull(saved.roleName.takeIf { saved.emptyTask })
+            val inOrder = rest.map { planItemTask(it, tasks, songs, missing) }
+            assertEquals(item.id, rest.map { planItemTask(it, roles, songs, missing) }, inOrder)
+            item.id to saved.roleName.takeIf { it in tasks && it !in inOrder }
+        }
+        assertEquals(
+            mapOf(
+                // Alone on its task, or without one so far: that task, or one by its title
+                "p1" to "Punschstand", "p5" to "Kuchenbuffet", "p4" to "Krippenspiel der Kinder", "p7" to "Konzert des Gospelchors",
+                // The band stays for its other songs: a task of its own, also for a song that is sung twice
+                "p2" to "Macht hoch die Tür", "p3" to "Tochter Zion", "x2" to "Tochter Zion", "x5" to "Mikrofone",
+                // There is a task of its title during the event already
+                "x4" to "Aufbau",
+                // The same name twice, and an item called like the task of the songs: only its place goes
+                "p6" to null, "x3" to null, "x1" to null
+            ),
+            during
+        )
+    }
+
     /** An item called like the task "Aufbau", which Tim does with the "Technik". */
     private val namesake = ProgramItem("p8", "Aufbau", 10, "Technik")
 
@@ -357,5 +390,7 @@ class PlanEntryLogicTest {
         // An item that only has the task's name does not go with it, and does not keep it either
         assertEquals(null to emptyList<ProgramItem>(), delete(null, "Aufbau", items + namesake).let { it.program to it.sharing })
         assertEquals(items to emptyList<ProgramItem>(), delete("p8", "Technik", items + namesake).let { it.program to it.sharing })
+        // Nor do the songs keep a second task that is only written like theirs
+        assertEquals(emptyList<ProgramItem>(), planDelete(items, roles + "lobpreis", songs, missing, null, "lobpreis").sharing)
     }
 }

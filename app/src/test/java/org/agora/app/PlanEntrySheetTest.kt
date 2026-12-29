@@ -791,6 +791,11 @@ class PlanEntrySheetTest {
         tap(compose.onNodeWithContentDescription("Eintrag löschen"))
         assertWhole(*wholeQuestion())
         assertFits("Abbrechen", "Löschen")
+        back()
+        tap(row("Wann?"))
+        tap(text("Ganzes Event"))
+        assertFits("Im Ablauf", "Ganzes Event", "Speichern")
+        assertWhole(text("Wird eine Aufgabe für das ganze Event, ohne Uhrzeit und Tonart. Wer dabei ist, bleibt für „Tochter Zion“ dabei."))
     }
 
     /** "15:00" and under it "120 Min.", each in one line, whatever the font size; also the initials in their small circles, the headings and the bar under the plan. */
@@ -876,6 +881,61 @@ class PlanEntrySheetTest {
         settle()
         assertEquals(listOf("Konzert des Gospelchors"), server.calls("POST", duties).map { it.json().text("roleName") })
         assertEquals(listOf("p1", "p2", "p3", "p4", "p5", "p6"), savedItems().map { it.text("id") })
+    }
+
+    /** One of two songs goes to the whole event: it becomes a task of its own there, and the band stays for the other one. The last one takes it along. */
+    @Test
+    @Config(qualifiers = "de-w411dp-h914dp-xhdpi")
+    fun oneOfTwoSongsBecomesATaskOfItsOwn() {
+        val stays = "Wer dabei ist, bleibt für „Tochter Zion“ dabei."
+        fun names() = said()!!.filter { it in listOf("Macht hoch die Tür", "Tochter Zion", "Lobpreis") }
+        open("Macht hoch die Tür")
+        keepTheOrder()
+        tap(row("Wann?"))
+        tap(text("Ganzes Event"))
+        assertWhole(text("Wird eine Aufgabe für das ganze Event, ohne Uhrzeit und Tonart. $stays"), text("Speichern"))
+        assertEquals(listOf("Tochter Zion", "Macht hoch die Tür"), names())
+        draw("plan-entry-song-whole")
+        back()
+        assertWhole(row("Wann?, Während des ganzen Events, $stays"))
+        draw("plan-entry-song-whole-row")
+        tap(text("Speichern"))
+        settle()
+        val added = { server.calls("POST", duties).map { it.json() }.map { it.text("roleName") to it.text("targetUserId") } }
+        assertEquals(listOf("Macht hoch die Tür" to null), added())
+        assertEquals(listOf("p1", "p3", "p4", "p5", "p6", "p7"), savedItems().map { it.text("id") })
+
+        openAgain("Tochter Zion")
+        tap(row("Wann?"))
+        tap(text("Ganzes Event"))
+        text("Wird eine Aufgabe für das ganze Event, ohne Uhrzeit und Tonart.").assertExists()
+        assertEquals(listOf("Lobpreis"), names())
+        tap(text("Speichern"))
+        settle()
+        assertEquals(1, added().size)
+        assertEquals(listOf("p1", "p4", "p5", "p6", "p7"), savedItems().map { it.text("id") })
+    }
+
+    /** The order has the task of the item elsewhere too, so it cannot be one of the whole event: only this place goes, and the sheet says so. */
+    @Test
+    @Config(qualifiers = "de-w411dp-h914dp-xhdpi")
+    fun anItemWhoseTaskIsElsewhereOnlyLosesItsPlace() {
+        val stays = "Wer dabei ist, bleibt für „Ankommen & Punsch“ dabei."
+        val order = PROGRAMS.getValue(ADVENT.id)
+        server.on("GET", program) { 200 to json.encodeToString(Program.serializer(), order.copy(items = order.items + ProgramItem("p8", "Punschstand", 10, ""))) }
+        open("Punschstand")
+        tap(row("Wann?"))
+        text("Ganzes Event").assertDoesNotExist()
+        tap(text("Ohne Platz"))
+        assertWhole(text("Bleibt an anderer Stelle im Ablauf, nur dieser Platz fällt weg. $stays"), text("Speichern"))
+        draw("plan-entry-elsewhere")
+        back()
+        assertWhole(row("Wann?, Nur noch an anderer Stelle im Ablauf, $stays"))
+        draw("plan-entry-elsewhere-row")
+        tap(text("Speichern"))
+        settle()
+        assertEquals(order.items.map { it.id }, savedItems().map { it.text("id") })
+        assertEquals(0, server.calls("POST", duties).size)
     }
 
     @Test

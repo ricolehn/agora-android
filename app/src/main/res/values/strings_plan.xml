@@ -12,6 +12,7 @@
     <string name="plan_in_program">In the order</string>
     <string name="plan_whole_event">Whole event</string>
     <string name="plan_as_is">As it is</string>
+    <string name="plan_no_place">Without a place</string>
     <string name="plan_key">Key</string>
     <string name="plan_note_ph">Add a note</string>
     <string name="plan_open_short">open</string>
@@ -87,12 +88,14 @@
     <string name="plan_minutes_unit">min</string>
     <string name="plan_duration_field">Duration in minutes</string>
     <string name="plan_during_text">No set time, for the whole event.</string>
-    <string name="plan_during_song">Without a place in the order, the song becomes a task for the whole event, without a time or key.</string>
+    <string name="plan_during_song">Becomes a task for the whole event, without a time or key.</string>
     <string name="plan_during_known">Whoever you add helps where it already is in the order.</string>
+    <string name="plan_during_elsewhere">Stays elsewhere in the order, only this place goes.</string>
     <string name="plan_when_range">%1$s – %2$s</string>
     <string name="plan_when_place">No. %1$d in the order</string>
     <string name="plan_when_whole">During the whole event</string>
     <string name="plan_when_as_is">As it is in the order</string>
+    <string name="plan_when_elsewhere">Only elsewhere in the order</string>
     <string name="plan_when_first">at the very start</string>
     <string name="plan_when_after">after “%1$s”</string>
     <string name="plan_when_with">with %1$s</string>
