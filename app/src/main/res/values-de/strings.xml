@@ -406,7 +406,7 @@
     <string name="people_pick_title">Mitglied auswählen</string>
     <string name="people_pick_text">Hier erscheinen Beiträge, Daueraufträge und Verlauf.</string>
     <string name="delete_account">Konto löschen</string>
-    <string name="delete_account_desc">Löscht deinen Zugang und deine persönlichen Daten: Profil, Profilbild, Anmeldungen, Mentoring-Gespräche, offene Anfragen und Benachrichtigungen. Gebuchte Zahlungen bleiben aus Gründen der Buchhaltung beim Verein. Das kann nicht rückgängig gemacht werden.</string>
+    <string name="delete_account_desc">Löscht deinen Zugang und deine persönlichen Daten: Profil, Profilbild, Anmeldungen, Mentoring- und KI-Gespräche, offene Anfragen und Benachrichtigungen. Gebuchte Zahlungen bleiben aus Gründen der Buchhaltung beim Verein. Das kann nicht rückgängig gemacht werden.</string>
     <string name="delete_account_password">Passwort zur Bestätigung</string>
     <string name="delete_account_confirm_btn">Löschen</string>
     <string name="delete_account_done">Dein Konto wurde gelöscht.</string>

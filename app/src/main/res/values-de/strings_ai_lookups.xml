@@ -9,6 +9,7 @@
     <string name="ai_lookup_events">Termine</string>
     <string name="ai_lookup_money_totals">Summen</string>
     <string name="ai_lookup_finance_changes">Änderungsprotokoll</string>
+    <string name="ai_lookup_receipts">Belege</string>
     <string name="ai_lookup_unknown">Daten</string>
     <string name="ai_lookup_since">seit %1$s</string>
     <string name="ai_lookup_until">bis %1$s</string>
@@ -34,6 +35,10 @@
     <plurals name="ai_found_periods">
         <item quantity="one">%d Zeitraum</item>
         <item quantity="other">%d Zeiträume</item>
+    </plurals>
+    <plurals name="ai_found_receipts">
+        <item quantity="one">%d Beleg</item>
+        <item quantity="other">%d Belege</item>
     </plurals>
     <string name="ai_found_cut">gekürzt</string>
     <string name="ai_found_forbidden">nicht erlaubt</string>

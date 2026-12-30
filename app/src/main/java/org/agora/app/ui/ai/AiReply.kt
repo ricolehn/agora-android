@@ -49,6 +49,8 @@ class AiReplyWork {
                 val at = _steps.indexOfLast { it is AiStep.Lookup && it.done == null && (chunk.id == null || it.lookup.id == chunk.id) }
                 if (at >= 0) _steps[at] = (_steps[at] as AiStep.Lookup).copy(done = chunk)
             }
+            // Where the server stored it and that it is complete is no step of the work
+            is AiChunk.Stored, AiChunk.NotStored, AiChunk.End -> Unit
         }
     }
 }
@@ -223,7 +225,7 @@ class TitlePacer<T>(
 }
 
 /** What the server looks up, as the web names its lookups (assets/aiReply.js LOOKUP_NAMES). */
-val LOOKUP_TOOLS = setOf("payments", "expenses", "donations", "money", "members", "events", "money_totals", "finance_changes")
+val LOOKUP_TOOLS = setOf("payments", "expenses", "donations", "money", "members", "events", "money_totals", "finance_changes", "receipts")
 
 /** What a lookup found, in the units the server counts ([AiChunk.LookupDone.unit]). */
-val LOOKUP_UNITS = setOf("entries", "events", "changes", "members", "periods")
+val LOOKUP_UNITS = setOf("entries", "events", "changes", "members", "periods", "receipts")

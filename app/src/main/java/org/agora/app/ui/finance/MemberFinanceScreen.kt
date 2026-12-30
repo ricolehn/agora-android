@@ -102,7 +102,7 @@ import org.agora.app.ui.components.LocalContainer
 import org.agora.app.ui.components.PickedFile
 import org.agora.app.ui.components.Pill
 import org.agora.app.ui.components.SectionTitle
-import org.agora.app.ui.components.readPickedFile
+import org.agora.app.ui.components.readReceipt
 import org.agora.app.ui.components.rememberActionRunner
 import org.agora.app.ui.components.todayIso
 import org.agora.app.ui.theme.Agora
@@ -235,7 +235,7 @@ private fun NewRequestSheet(user: User, person: Person?, initialType: String, on
     val fillAll = stringResource(R.string.error_fill_all)
     val invalidAmount = stringResource(R.string.error_invalid_amount)
     val pickReceipts = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(5)) { uris ->
-        scope.launch { uris.forEach { uri -> readPickedFile(context, uri)?.let { receipts += it } } }
+        scope.launch { uris.forEach { uri -> readReceipt(context, uri)?.let { receipts += it } } }
     }
 
     val types = listOf("payment", "status", "expense")

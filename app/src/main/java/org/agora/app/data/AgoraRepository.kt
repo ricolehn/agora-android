@@ -19,9 +19,6 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 import org.agora.app.data.model.AgoraEvent
-import org.agora.app.data.remote.AiChunk
-import org.agora.app.data.model.AiMessage
-import org.agora.app.data.model.AiStatus
 import org.agora.app.data.model.Attendees
 import org.agora.app.data.model.AuthResponse
 import org.agora.app.data.model.CalendarFeed
@@ -1006,14 +1003,6 @@ class AgoraRepository(val api: AgoraApi) {
         api.post<JsonObject>("/api/mentoring/manage/$mentorRecordId/status", buildJsonObject { put("status", status) })
         Unit
     }
-
-    // ---------- AI ----------
-
-    suspend fun aiEnabled(): Boolean = runCatching { api.get<AiStatus>("/api/admin/ai-status").enabled }.getOrDefault(false)
-
-    fun aiChat(history: List<AiMessage>): Flow<AiChunk> = api.aiChat(buildJsonObject {
-        put("messages", JsonArray(history.map { buildJsonObject { put("role", it.role); put("content", it.content) } }))
-    })
 
     // ---------- push ----------
 

@@ -3,16 +3,23 @@ package org.agora.app.util
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.ImageDecoder
+import android.graphics.Matrix
+import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.RectF
 import android.net.Uri
 import android.os.Build
+import androidx.core.graphics.createBitmap
+import androidx.exifinterface.media.ExifInterface
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
+import kotlin.math.roundToInt
 
-/** Image preparation matching the PWA (centre crop, fixed output size, JPEG). */
+/** Image preparation matching the PWA: centre crop at a fixed size, or the whole picture at a sensible one, as JPEG. */
 object Images {
 
     // ImageDecoder (EXIF rotation, HEIF) with BitmapFactory as fallback for formats or environments it rejects
@@ -36,7 +43,18 @@ object Images {
         context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
         var sample = 1
         while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= maxSide * 2) sample *= 2
-        return context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = sample }) }
+        val bitmap = context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = sample }) } ?: return null
+        return upright(bitmap, runCatching { context.contentResolver.openInputStream(uri)?.use { ExifInterface(it).rotationDegrees } }.getOrNull() ?: 0)
+    }
+
+    /** Phones store a photo as the sensor saw it and note how to turn it, which BitmapFactory leaves to the app. */
+    private fun upright(bitmap: Bitmap, degrees: Int): Bitmap =
+        if (degrees == 0) bitmap
+        else Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, Matrix().apply { postRotate(degrees.toFloat()) }, true)
+
+    private fun Bitmap.toJpeg(quality: Int): ByteArray = ByteArrayOutputStream().use { out ->
+        compress(Bitmap.CompressFormat.JPEG, quality, out)
+        out.toByteArray()
     }
 
     /** Downscaled bitmap for the crop screen (longest side about [maxSide]). */
@@ -67,17 +85,36 @@ object Images {
                 val h = (source.width / targetRatio).toInt()
                 Rect(0, (source.height - h) / 2, source.width, (source.height + h) / 2)
             }
-            val output = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-            android.graphics.Canvas(output).apply {
-                drawColor(android.graphics.Color.WHITE)
-                drawBitmap(source, crop, RectF(0f, 0f, width.toFloat(), height.toFloat()), android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG))
-            }
-            ByteArrayOutputStream().use { out ->
-                output.compress(Bitmap.CompressFormat.JPEG, quality, out)
-                out.toByteArray()
-            }.also {
+            val output = drawn(source, crop, width, height)
+            output.toJpeg(quality).also {
                 source.recycle()
                 output.recycle()
+            }
+        }.getOrNull()
+    }
+
+    /** [part] of [source] at the size [width]x[height], on white (JPEG knows nothing transparent). */
+    private fun drawn(source: Bitmap, part: Rect?, width: Int, height: Int): Bitmap = createBitmap(width, height).also {
+        Canvas(it).apply {
+            drawColor(Color.WHITE)
+            drawBitmap(source, part, RectF(0f, 0f, width.toFloat(), height.toFloat()), Paint(Paint.FILTER_BITMAP_FLAG))
+        }
+    }
+
+    /**
+     * The whole picture as a JPEG, turned the right way and made smaller until neither side is longer than [maxSide]
+     * (never larger than it is) - without what the camera wrote into it, like the place it was taken. Null when it
+     * cannot be opened.
+     */
+    suspend fun jpeg(context: Context, uri: Uri, maxSide: Int, quality: Int): ByteArray? = withContext(Dispatchers.Default) {
+        runCatching {
+            val source = decode(context, uri, maxSide / 2) ?: return@runCatching null
+            val scale = minOf(1f, maxSide.toFloat() / maxOf(source.width, source.height))
+            val output = if (scale == 1f && !source.hasAlpha()) source
+            else drawn(source, null, (source.width * scale).roundToInt().coerceAtLeast(1), (source.height * scale).roundToInt().coerceAtLeast(1))
+            output.toJpeg(quality).also {
+                output.recycle()
+                source.recycle()
             }
         }.getOrNull()
     }

@@ -162,13 +162,18 @@ internal data class FitLabel(val size: TextUnit, val widest: Int = 0) : TextAuto
     }
 }
 
+/** How wide the widest of [labels] is, in pixels: those that belong together get smaller together ([FitLabel]). */
+@Composable
+internal fun widestOf(labels: List<String>, style: TextStyle): Int {
+    val measurer = rememberTextMeasurer()
+    return remember(measurer, labels, style) { labels.maxOfOrNull { measurer.measure(it, style).size.width } ?: 0 }
+}
+
 /** Segmented pill tabs (`.pill-tabs`): grey track, white raised thumb. */
 @Composable
 fun PillTabs(options: List<Pair<String, ImageVector?>>, selected: Int, onSelect: (Int) -> Unit, modifier: Modifier = Modifier) {
     val style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.5.sp)
-    val measurer = rememberTextMeasurer()
-    val labels = options.map { it.first }
-    val widest = remember(measurer, labels, style) { labels.maxOfOrNull { measurer.measure(it, style.copy(fontWeight = FontWeight.SemiBold)).size.width } ?: 0 }
+    val widest = widestOf(options.map { it.first }, style.copy(fontWeight = FontWeight.SemiBold))
     Row(
         modifier
             .fillMaxWidth()

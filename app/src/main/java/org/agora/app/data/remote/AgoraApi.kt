@@ -37,6 +37,7 @@ import okhttp3.Request
 import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
+import org.agora.app.data.AiConversation
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
@@ -64,16 +65,25 @@ sealed interface AiChunk {
 
     /**
      * The server looks something up for the AI (server CALDERA): [tool] - payments, expenses, donations, money,
-     * members, events, money_totals, finance_changes; anything else counts as data -, the model's own words for what it
-     * does ([step]), the days it reads ([from], [to]) and whom or what it is about ([about]).
+     * members, events, money_totals, finance_changes, receipts; anything else counts as data -, the model's own words
+     * for what it does ([step]), the days it reads ([from], [to]) and whom or what it is about ([about]).
      */
     data class Lookup(val id: Int?, val tool: String, val step: String? = null, val from: String? = null, val to: String? = null, val about: String? = null) : AiChunk
 
     /**
-     * What lookup [id] found: [count] of [unit] (entries, events, changes, members, periods), with [eur] in all and
-     * [cut] when the result was shortened - or [error] (forbidden, failed).
+     * What lookup [id] found: [count] of [unit] (entries, events, changes, members, periods, receipts), with [eur] in
+     * all and [cut] when the result was shortened - or [error] (forbidden, failed).
      */
     data class LookupDone(val id: Int?, val count: Int? = null, val unit: String? = null, val eur: Double? = null, val cut: Boolean = false, val error: String? = null) : AiChunk
+
+    /** The question and its answer are stored (server DRAGON BONE CATACOMBS), in this conversation. */
+    data class Stored(val conversation: AiConversation) : AiChunk
+
+    /** The server could not store them. */
+    data object NotStored : AiChunk
+
+    /** The stream came to its end; a connection that broke off has none. */
+    data object End : AiChunk
 
     companion object {
         private fun JsonObject.text(key: String) = (this[key] as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf { it.isNotBlank() }
@@ -90,6 +100,10 @@ sealed interface AiChunk {
                 add(LookupDone(it.number("id")?.toInt(), it.number("count")?.toInt(), it.text("unit"), it.number("eur"),
                     (it["cut"] as? JsonPrimitive)?.contentOrNull == "true", it.text("error")))
             }
+            (event["conversation"] as? JsonObject)?.let {
+                it.text("id")?.let { id -> add(Stored(AiConversation(id, it.text("title").orEmpty(), it.text("updatedAt").orEmpty()))) }
+            }
+            if ((event["notSaved"] as? JsonPrimitive)?.contentOrNull == "true") add(NotStored)
         }
     }
 }
@@ -335,9 +349,13 @@ class AgoraApi(val json: Json, userAgent: String, cacheDir: File? = null, privat
                     if (line.startsWith(":")) keptAlive.set(true)
                     if (!line.startsWith("data:")) continue
                     val payload = line.removePrefix("data:").trim()
-                    if (payload == "[DONE]") break
+                    if (payload == "[DONE]") {
+                        emit(AiChunk.End)
+                        break
+                    }
                     val obj = runCatching { json.parseToJsonElement(payload).jsonObject }.getOrNull() ?: continue
-                    // Text, thoughts and - from CALDERA on - what the server looks up for the AI and what it found
+                    // Text, thoughts, from CALDERA on what the server looks up for the AI and what it found, and from
+                    // DRAGON BONE CATACOMBS on where it stored them
                     AiChunk.of(obj).forEach { emit(it) }
                     (obj["error"] as? JsonPrimitive)?.contentOrNull?.let { throw ApiException(response.code, it) }
                 }

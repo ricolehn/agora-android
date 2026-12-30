@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- AI chat (server DRAGON BONE CATACOMBS, app DAI LI): pictures and PDFs with a question, the stored conversations -->
+<resources>
+    <string name="ai_attach">Attach a picture or PDF</string>
+    <string name="ai_attach_picture">Attach a picture</string>
+    <string name="ai_attach_pdf">Attach a PDF</string>
+    <!-- What the paperclip offers, side by side: one word each -->
+    <string name="ai_attach_camera">Camera</string>
+    <string name="ai_attach_gallery">Pictures</string>
+    <string name="ai_attach_document" translatable="false">PDF</string>
+    <!-- The name of a picture taken for a question -->
+    <string name="ai_photo_name">Photo</string>
+    <string name="ai_picture">Picture</string>
+    <string name="ai_file_remove">Remove %1$s</string>
+    <string name="ai_file_wait">One moment – the file is still on its way.</string>
+    <string name="ai_file_failed">The file could not be attached.</string>
+    <string name="ai_file_gone">The file could not be opened.</string>
+    <string name="ai_file_too_large">“%1$s” is too large (at most %2$s).</string>
+    <string name="ai_files_too_large">The files are too large together (at most %1$s).</string>
+    <string name="ai_files_too_many">At most %1$d files per question.</string>
+    <string name="ai_picture_unreadable">The picture “%1$s” cannot be opened.</string>
+    <string name="ai_no_app">This device has no app for that.</string>
+    <string name="ai_not_saved">The answer could not be stored.</string>
+
+    <string name="ai_conversations">Conversations</string>
+    <string name="ai_conversations_private">Only you can see them</string>
+    <string name="ai_conversations_empty">No conversations yet</string>
+    <string name="ai_conversations_empty_desc">What you talk about with the AI is kept here, so you can go on with it later.</string>
+    <string name="ai_conversations_failed">The conversations could not be loaded.</string>
+    <string name="ai_conversation_failed">The conversation could not be opened.</string>
+    <string name="ai_conversation_not_deleted">Deleting did not work. Please try again.</string>
+    <string name="ai_conversation_delete">Delete “%1$s”</string>
+    <string name="ai_conversation_delete_title">Delete conversation</string>
+    <string name="ai_conversation_delete_confirm">Delete “%1$s” with its pictures and files?</string>
+    <string name="ai_conversations_delete_all">Delete all</string>
+    <string name="ai_conversations_delete_all_confirm">Delete all your conversations with the AI, with their pictures and files?</string>
+</resources>

@@ -124,6 +124,7 @@ dependencies {
     implementation(libs.coil.compose)
     implementation(libs.coil.network.okhttp)
     implementation(libs.coil.svg)
+    implementation(libs.androidx.exifinterface)
 
     implementation(platform(libs.firebase.bom))
     implementation(libs.firebase.messaging)

@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AutoAwesome
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -18,12 +17,11 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import org.agora.app.R
-import org.agora.app.ui.components.AgoraSnackbar
 import org.agora.app.ui.components.EmptyState
 import org.agora.app.ui.components.FrostScaffold
 import org.agora.app.ui.components.LoadingBox
+import org.agora.app.ui.components.PageSnackbar
 import org.agora.app.ui.components.LocalContainer
-import org.agora.app.ui.components.LocalSnackbar
 import org.agora.app.ui.components.SubPageHeader
 import org.agora.app.ui.components.frostSurface
 import org.agora.app.ui.components.frosted
@@ -48,7 +46,7 @@ fun ChatScreen(threadId: String, onBack: () -> Unit) {
                 if (thread != null) ChatMenu(chat, thread, runner)
             }
         },
-        snackbarHost = { SnackbarHost(LocalSnackbar.current) { AgoraSnackbar(it) } },
+        snackbarHost = { PageSnackbar() },
         bottomBar = {
             Surface(color = Color.Transparent, modifier = Modifier.frosted(tint = frostSurface())) {
                 ChatFoot(chat, thread, runner, Modifier.fillMaxWidth().navigationBarsPadding().imePadding().padding(horizontal = 12.dp, vertical = 8.dp))
