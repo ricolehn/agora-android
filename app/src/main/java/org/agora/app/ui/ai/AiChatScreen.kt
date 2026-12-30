@@ -1,7 +1,6 @@
 package org.agora.app.ui.ai
 
 import android.os.SystemClock
-import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
@@ -54,6 +53,7 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Euro
@@ -67,6 +67,7 @@ import androidx.compose.material.icons.outlined.Payments
 import androidx.compose.material.icons.outlined.PersonOutline
 import androidx.compose.material.icons.outlined.Poll
 import androidx.compose.material.icons.outlined.Receipt
+import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.TaskAlt
 import androidx.compose.material3.Icon
@@ -91,6 +92,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
@@ -103,7 +105,9 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
@@ -113,26 +117,22 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.lifecycle.ViewModel
+import androidx.lifecycle.createSavedStateHandle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.viewModelScope
 import dev.chrisbanes.haze.rememberHazeState
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.drop
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import org.agora.app.AppContainer
 import org.agora.app.R
-import org.agora.app.data.model.AiMessage
 import org.agora.app.data.model.User
 import org.agora.app.data.remote.AiChunk
-import org.agora.app.data.remote.AiTimeoutException
-import org.agora.app.ui.components.AgoraTextField
+import org.agora.app.ui.components.FitLabel
+import org.agora.app.ui.components.LoadingBox
 import org.agora.app.ui.components.LocalContainer
+import org.agora.app.ui.components.PageSnackbar
 import org.agora.app.ui.components.containerViewModel
 import org.agora.app.ui.components.fadeEdges
 import org.agora.app.ui.components.frostSource
@@ -142,122 +142,6 @@ import org.agora.app.ui.components.rememberActionRunner
 import org.agora.app.ui.components.screenWidthDp
 import org.agora.app.ui.components.softShadow
 import org.agora.app.ui.theme.Agora
-
-/**
- * One message. A reply records when it started and, once the first words of the answer came, how long the model
- * thought ([thoughtMs]); [errorText] is the app's own message for a failed reply (else the server's in [content]).
- * [steps]: its work in order - thoughts, notes on the way and, from server CALDERA on, the lookups the server made for
- * it ([lookups] of them); [content] is the text after the last lookup, the answer.
- */
-data class AiEntry(
-    val role: String,
-    val content: String,
-    val steps: List<AiStep> = emptyList(),
-    val lookups: Int = 0,
-    val streaming: Boolean = false,
-    val error: Boolean = false,
-    val startedAt: Long = 0,
-    val thoughtMs: Long? = null,
-    @param:StringRes val errorText: Int? = null
-)
-
-/** A reply split into the answer and the thought process; [open]: a `<think>` block is still running. */
-data class ThinkingSplit(val answer: String, val thinking: String, val open: Boolean)
-
-private val THINK_BLOCK = Regex("<(think|thought)>([\\s\\S]*?)(</\\1>|$)", RegexOption.IGNORE_CASE)
-/** The start of a tag cut off at the end of what has come so far ("<thi"), not shown while it streams. */
-private val PARTIAL_TAG = Regex("</?(?:think|thought)?$|</?(?:t|th|thi|thin|tho|thou|thoug|though)$", RegexOption.IGNORE_CASE)
-
-/** Separates inline `<think>…</think>` / `<thought>…</thought>` blocks (and reasoning sent apart) from the answer. */
-fun splitThinkingFull(content: String, reasoning: String = ""): ThinkingSplit {
-    var open = false
-    val inline = StringBuilder()
-    val answer = THINK_BLOCK.replace(content) { match ->
-        inline.append(match.groupValues[2].trim()).append('\n')
-        if (match.groupValues[3].isEmpty()) open = true
-        ""
-    }.replace(PARTIAL_TAG, "").trim()
-    val thinking = listOf(reasoning.trim(), inline.toString().trim()).filter { it.isNotBlank() }.joinToString("\n\n")
-    return ThinkingSplit(answer, thinking, open)
-}
-
-fun splitThinking(content: String): Pair<String, String> = splitThinkingFull(content).let { it.answer to it.thinking }
-
-/** Conversation lives only in memory (like the PWA); the server is stateless. */
-class AiChatViewModel(private val c: AppContainer) : ViewModel() {
-    private val _entries = MutableStateFlow<List<AiEntry>>(emptyList())
-    val entries = _entries.asStateFlow()
-    private val _busy = MutableStateFlow(false)
-    val busy = _busy.asStateFlow()
-    private var job: Job? = null
-
-    /** Returns the text to put back into the input if sending failed. */
-    fun send(text: String, onFailed: (String) -> Unit) {
-        if (_busy.value || text.isBlank()) return
-        val history = _entries.value.filter { !it.error } + AiEntry("user", text.trim())
-        val started = System.currentTimeMillis()
-        _entries.value = history + AiEntry("assistant", "", streaming = true, startedAt = started)
-        _busy.value = true
-        job = viewModelScope.launch {
-            val work = AiReplyWork()
-            var thoughtMs: Long? = null
-            var drawn = 0L
-            // Long thoughts come in many small pieces: the reply is redrawn at most about once per frame
-            fun draw(streaming: Boolean) {
-                if (thoughtMs == null) {
-                    val split = splitThinkingFull(work.content)
-                    if (split.answer.isNotEmpty() && !split.open) thoughtMs = System.currentTimeMillis() - started
-                }
-                _entries.update { list ->
-                    val last = list.lastOrNull() ?: return@update list
-                    list.dropLast(1) + last.copy(content = work.content, steps = work.steps, lookups = work.lookups, streaming = streaming, thoughtMs = thoughtMs)
-                }
-                drawn = System.currentTimeMillis()
-            }
-            try {
-                // The model gets the answers without their thoughts (like the web app)
-                c.repo.aiChat(history.map { AiMessage(it.role, if (it.role == "user") it.content else splitThinking(it.content).first) }).collect { chunk ->
-                    work.add(chunk)
-                    // A lookup (server CALDERA): what was written before it was a note on the way, the AI works on
-                    if (chunk is AiChunk.Lookup) {
-                        thoughtMs = null
-                        draw(streaming = true)
-                    } else if (System.currentTimeMillis() - drawn >= FRAME_MS) draw(streaming = true)
-                }
-                // A model that only thought (or a connection that ended early) gave no answer: say so
-                if (splitThinkingFull(work.content).answer.isBlank()) {
-                    throw EmptyReply(if (work.steps.isNotEmpty() || splitThinking(work.content).second.isNotBlank()) R.string.ai_only_thought else R.string.ai_no_answer)
-                }
-                draw(streaming = false)
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                // Drop the failed question (it goes back into the input) and show the error
-                val own = when (e) {
-                    is EmptyReply -> e.text
-                    is AiTimeoutException -> R.string.ai_timeout
-                    else -> null
-                }
-                _entries.update { list -> list.dropLast(2) + AiEntry("assistant", e.message.orEmpty(), error = true, errorText = own) }
-                onFailed(text)
-            } finally {
-                _busy.value = false
-            }
-        }
-    }
-
-    fun clear() {
-        job?.cancel()
-        _entries.value = emptyList()
-        _busy.value = false
-    }
-
-    private class EmptyReply(@param:StringRes val text: Int) : Exception()
-
-    private companion object {
-        const val FRAME_MS = 16L
-    }
-}
 
 /**
  * Fades and lifts in once, [delayMs] after it first shows (the web's aiWelcomeUp / aiMsgIn); with [enabled] false
@@ -286,26 +170,33 @@ private fun riseProgress(delayMs: Int = 0, enabled: Boolean = true): State<Float
 
 @Composable
 fun AiChatScreen(user: User, contentPadding: PaddingValues, onBack: (() -> Unit)? = null) {
-    val vm = containerViewModel { AiChatViewModel(it) }
+    val context = LocalContext.current
+    val vm = containerViewModel { AiChatViewModel(it, context, createSavedStateHandle()) }
     val entries by vm.entries.collectAsStateWithLifecycle()
     val busy by vm.busy.collectAsStateWithLifecycle()
-    var input by rememberSaveable { mutableStateOf("") }
+    val opening by vm.opening.collectAsStateWithLifecycle()
     val listState = rememberLazyListState()
     val container = LocalContainer.current
+    // What the assistant of this server can do: keep the conversations, take files
+    val ai = container.store.data.collectAsStateWithLifecycle().value.ai
     val runner = rememberActionRunner()
     var reporting by remember { mutableStateOf<Int?>(null) }
     val reportedMsg = stringResource(R.string.report_sent)
-    val lastLength = entries.lastOrNull()?.let { entry -> entry.content.length + entry.steps.sumOf { (it as? AiStep.Thought)?.text?.length ?: 0 } } ?: 0
-    // Only new messages glide in, not those scrolled back into view (the count shown so far)
-    val shown = remember { intArrayOf(0) }
-
-    LaunchedEffect(entries.size, lastLength / 200) {
-        if (entries.isNotEmpty()) listState.animateScrollToItem(entries.size - 1)
-    }
+    var listing by rememberSaveable { mutableStateOf(false) }
+    // The file of a message that is open full screen (its id)
+    var viewing by rememberSaveable { mutableStateOf<String?>(null) }
+    val density = LocalDensity.current
+    val scroll = remember(listState, density) { ChatScroll(listState, density) }
+    val last = entries.lastOrNull()
+    LaunchedEffect(scroll) { scroll.follow() }
+    LaunchedEffect(last?.key) { if (last != null) scroll.toNewest(entries.lastIndex, stored = !last.fresh) }
+    val resources = LocalResources.current
+    LaunchedEffect(vm, resources) { vm.notices.collect { runner.show(it(resources)) } }
+    // The list is there when the clock is tapped
+    LaunchedEffect(ai.conversations) { if (ai.conversations) vm.conversations.load() }
 
     // The keyboard covers the bottom navigation, so the input needs the larger of the two heights - not their
     // sum, which left it floating above the keyboard by the height of the navigation bar
-    val density = LocalDensity.current
     val keyboard = with(density) { WindowInsets.ime.getBottom(density).toDp() }
     // That room lies inside the input bar's glass, which so runs down to the screen's edge like the bottom bars of
     // the other pages: kept free under the bar, a strip of the plain page stood between the glass and the edge
@@ -316,9 +207,14 @@ fun AiChatScreen(user: User, contentPadding: PaddingValues, onBack: (() -> Unit)
             // Back to Extras (the chat is one of its apps)
             if (onBack != null) IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, stringResource(R.string.back), tint = Agora.colors.heading) }
             AiOrb(28.dp, thinking = busy)
-            Text(stringResource(R.string.nav_ai), style = MaterialTheme.typography.titleLarge, color = Agora.colors.heading, modifier = Modifier.weight(1f).padding(start = 10.dp))
-            OutlinedButton(
-                onClick = { vm.clear(); shown[0] = 0 }, enabled = entries.isNotEmpty(),
+            Text(stringResource(R.string.nav_ai), style = MaterialTheme.typography.titleLarge, color = Agora.colors.heading, maxLines = 1,
+                overflow = TextOverflow.Ellipsis, autoSize = FitLabel(MaterialTheme.typography.titleLarge.fontSize),
+                modifier = Modifier.weight(1f).padding(start = 10.dp, end = 10.dp))
+            // The stored conversations; beside them a phone has room for the sign of "New chat" only
+            if (ai.conversations) HeaderButton(Icons.Outlined.Schedule, stringResource(R.string.ai_conversations), Modifier.padding(end = 8.dp)) { listing = true }
+            if (ai.conversations && screenWidthDp() < 480) HeaderButton(Icons.Outlined.Edit, stringResource(R.string.ai_new_chat), enabled = entries.isNotEmpty(), onClick = vm::clear)
+            else OutlinedButton(
+                onClick = vm::clear, enabled = entries.isNotEmpty(),
                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
                 border = BorderStroke(1.dp, Agora.colors.hairline)
             ) {
@@ -337,19 +233,27 @@ fun AiChatScreen(user: User, contentPadding: PaddingValues, onBack: (() -> Unit)
                 verticalArrangement = Arrangement.spacedBy(16.dp),
                 modifier = Modifier.fillMaxSize()
             ) {
-                itemsIndexed(entries) { index, entry ->
+                itemsIndexed(entries, key = { _, entry -> entry.key }) { index, entry ->
                     val reportable = entry.role != "user" && !entry.error && !entry.streaming && entry.content.isNotBlank()
-                    // Messages glide in; right after the start page the first ones wait until it has faded
-                    val fresh = index >= shown[0]
-                    if (fresh) shown[0] = index + 1
-                    Box(Modifier.riseIn(delayMs = if (index < 2) 140 + index * 80 else 0, enabled = fresh)) {
-                        AiBubble(entry, seed = index * 7.3f, onReport = if (reportable) ({ reporting = index }) else null)
+                    // Messages glide in, once; right after the start page the first ones wait until it has faded
+                    var here by rememberSaveable { mutableStateOf(!entry.fresh) }
+                    LaunchedEffect(Unit) { here = true }
+                    Column(
+                        Modifier.fillMaxWidth().riseIn(delayMs = if (index < 2) 140 + index * 80 else 0, enabled = !here),
+                        horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        if (entry.files.isNotEmpty()) MessageFiles(entry.files, vm.pictures, onOpen = { viewing = it.id })
+                        // A question may be a picture alone
+                        if (entry.content.isNotBlank() || entry.role != "user") AiBubble(
+                            entry, seed = index * 7.3f, onSteps = { open, working -> scroll.steps(index, open, working) },
+                            onReport = if (reportable) ({ reporting = index }) else null
+                        )
                     }
                 }
             }
             // The start page fades upwards for the first message and makes room
             androidx.compose.animation.AnimatedVisibility(
-                visible = entries.isEmpty(),
+                visible = entries.isEmpty() && !opening,
                 exit = fadeOut(tween(340)) + slideOutVertically(tween(340)) { -it / 12 } + scaleOut(tween(340), targetScale = 0.97f),
                 enter = androidx.compose.animation.fadeIn(tween(250)),
                 modifier = Modifier.fillMaxSize().padding(bottom = inputHeight + below)
@@ -367,7 +271,16 @@ fun AiChatScreen(user: User, contentPadding: PaddingValues, onBack: (() -> Unit)
                         Icons.Outlined.PersonOutline to R.string.ai_suggest_member_3
                     ),
                     enabled = !busy
-                ) { idea -> vm.send(idea) { failed -> input = failed } }
+                ) { idea -> vm.send(idea) }
+            }
+            if (opening) {
+                // Mostly it is there at once: no spinner that only blinks
+                var late by remember { mutableStateOf(false) }
+                LaunchedEffect(Unit) {
+                    delay(300)
+                    late = true
+                }
+                if (late) LoadingBox(Modifier.align(Alignment.Center))
             }
           }
         Surface(
@@ -383,21 +296,17 @@ fun AiChatScreen(user: User, contentPadding: PaddingValues, onBack: (() -> Unit)
                 color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center,
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(top = 6.dp)
             )
-            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                AgoraTextField(
-                    value = input, onValueChange = { input = it },
-                    placeholder = { Text(stringResource(R.string.ai_input_placeholder)) },
-                    maxLines = 6, shape = RoundedCornerShape(24.dp), modifier = Modifier.weight(1f)
-                )
-                org.agora.app.ui.components.SendButton(enabled = input.isNotBlank() && !busy, modifier = Modifier.padding(start = 8.dp)) {
-                    val text = input
-                    input = ""
-                    vm.send(text) { failed -> input = failed }
-                }
-            }
+            AiInput(vm, ai.files, busy = busy || opening, modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp))
           }
         }
+        PageSnackbar(Modifier.align(Alignment.BottomCenter).padding(bottom = inputHeight + below))
         }
+    }
+
+    if (listing) AiConversationsSheet(vm, onDismiss = { listing = false })
+    viewing?.let { id ->
+        val files = entries.map { it.files }.find { files -> files.any { it.id == id } }
+        if (files != null) AiFileViewer(files.first { it.id == id }, files, vm, onClose = { viewing = null })
     }
 
     reporting?.let { index ->
@@ -412,12 +321,24 @@ fun AiChatScreen(user: User, contentPadding: PaddingValues, onBack: (() -> Unit)
             iconTint = Agora.colors.danger,
             onDismiss = { reporting = null },
             onConfirm = { reason ->
-                val prompt = entries.take(index).lastOrNull { it.role == "user" }?.content.orEmpty()
+                // What was asked, with the names of the files that went along
+                val prompt = entries.take(index).lastOrNull { it.role == "user" }?.let { question ->
+                    (listOf(question.content) + question.files.map { "[${it.name}]" }).filter { it.isNotBlank() }.joinToString("\n")
+                }.orEmpty()
                 val answer = splitThinking(entry.content).first
                 runner.run(reportedMsg) { container.repo.report("ai", answer, reason.trim(), prompt = prompt) }
             }
         )
     }
+}
+
+/** A round button of the chat's header, like the back button of other pages. */
+@Composable
+private fun HeaderButton(icon: ImageVector, description: String, modifier: Modifier = Modifier, enabled: Boolean = true, onClick: () -> Unit) = Surface(
+    onClick = onClick, enabled = enabled, shape = CircleShape, color = MaterialTheme.colorScheme.surface,
+    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant), modifier = modifier.size(40.dp).alpha(if (enabled) 1f else 0.5f)
+) {
+    Box(contentAlignment = Alignment.Center) { Icon(icon, description, Modifier.size(20.dp), tint = Agora.colors.heading) }
 }
 
 /** Colours of the three suggestion cards (web: .ai-chat-idea:nth-child): the sign's lagoon and sand, and stone. */
@@ -485,8 +406,9 @@ private fun IdeaCard(
     }
 }
 
+/** A message. [onSteps]: the steps of an answer unfold or fold, while the AI works or later. */
 @Composable
-private fun AiBubble(entry: AiEntry, seed: Float = 0f, onReport: (() -> Unit)? = null) {
+private fun AiBubble(entry: AiEntry, seed: Float, onSteps: suspend (open: Boolean, working: Boolean) -> Unit, onReport: (() -> Unit)?) {
     val mine = entry.role == "user"
     if (mine || entry.error) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start) {
@@ -514,7 +436,7 @@ private fun AiBubble(entry: AiEntry, seed: Float = 0f, onReport: (() -> Unit)? =
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
         AiOrb(28.dp, thinking = line.live, resting = !entry.streaming, seed = seed)
         Column(Modifier.weight(1f).widthIn(max = 640.dp).padding(start = 10.dp, top = 2.dp).animateContentSize()) {
-            ThinkingLine(entry, split.thinking, line)
+            ThinkingLine(entry, split.thinking, line, onSteps)
             if (split.answer.isNotBlank()) SelectionContainer { org.agora.app.ui.components.AgoraMarkdown(split.answer) }
             if (onReport != null) Row(
                 Modifier.padding(top = 8.dp).clip(RoundedCornerShape(50)).border(1.dp, Agora.colors.hairline, RoundedCornerShape(50))
@@ -606,7 +528,7 @@ private fun lineTitle(title: LineTitle): String = when (title) {
  * waited: once the answer runs, it folds away. [inlineThinking]: a `<think>` block of the answer.
  */
 @Composable
-private fun ThinkingLine(entry: AiEntry, inlineThinking: String, line: LineState) {
+private fun ThinkingLine(entry: AiEntry, inlineThinking: String, line: LineState, onSteps: suspend (open: Boolean, working: Boolean) -> Unit) {
     var open by rememberSaveable { mutableStateOf(false) }
     var expanded by rememberSaveable { mutableStateOf(false) }
     val working = entry.streaming && entry.thoughtMs == null
@@ -638,6 +560,7 @@ private fun ThinkingLine(entry: AiEntry, inlineThinking: String, line: LineState
                     .clickable(enabled = !empty) {
                         open = !open
                         if (!open) expanded = false
+                        scope.launch(start = CoroutineStart.UNDISPATCHED) { onSteps(open, line.live) }
                     }
                     .padding(start = 11.dp, end = 10.dp, top = 4.dp, bottom = 4.dp)
                     .heightIn(min = 22.dp),
@@ -657,10 +580,13 @@ private fun ThinkingLine(entry: AiEntry, inlineThinking: String, line: LineState
             }
             if (open && !empty) ThinkingSteps(steps, line.live, expanded) { more ->
                 expanded = more
-                // "Show less" far down in long steps: back to the line
-                if (!more) scope.launch {
-                    withFrameNanos {}
-                    pill.bringIntoView()
+                scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                    onSteps(more, line.live)
+                    // "Show less" far down in long steps: back to the line
+                    if (!more) {
+                        withFrameNanos {}
+                        pill.bringIntoView()
+                    }
                 }
             }
         }
@@ -683,7 +609,8 @@ private fun LineLabel(title: String, live: Boolean, modifier: Modifier = Modifie
         label = "title"
     ) { words ->
         // While the AI works the title ends in "…" (unless it was cut and has one)
-        Text(if (live && !words.endsWith("…")) "$words…" else words, style = style, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(if (live && !words.endsWith("…")) "$words…" else words, style = style, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            autoSize = if (live) null else FitLabel(style.fontSize))
     }
 }
 
@@ -819,6 +746,7 @@ private fun lookupIcon(tool: String): ImageVector = when (tool) {
     "events" -> Icons.Outlined.CalendarMonth
     "money_totals" -> Icons.Outlined.Poll
     "finance_changes" -> Icons.Outlined.History
+    "receipts" -> Icons.AutoMirrored.Outlined.ReceiptLong
     else -> Icons.Outlined.Search
 }
 
@@ -838,6 +766,7 @@ private fun lookupWhat(lookup: AiChunk.Lookup): String {
         "events" -> R.string.ai_lookup_events
         "money_totals" -> R.string.ai_lookup_money_totals
         "finance_changes" -> R.string.ai_lookup_finance_changes
+        "receipts" -> R.string.ai_lookup_receipts
         else -> R.string.ai_lookup_unknown
     }))
     val (from, to) = lookup.from to lookup.to
@@ -862,6 +791,7 @@ private fun lookupFound(done: AiChunk.LookupDone?): String? {
         "changes" -> R.plurals.ai_found_changes
         "members" -> R.plurals.ai_found_members
         "periods" -> R.plurals.ai_found_periods
+        "receipts" -> R.plurals.ai_found_receipts
         else -> return null
     }
     return buildList {

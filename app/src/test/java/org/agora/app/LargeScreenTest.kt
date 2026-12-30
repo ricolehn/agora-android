@@ -122,6 +122,22 @@ class LargeScreenTest {
     private fun SemanticsNodeInteraction.top(): Dp = getUnclippedBoundsInRoot().top
 
     @Test
+    @Config(qualifiers = "w390dp-h844dp-mdpi")
+    fun messagesOfAChatShowOnceAndAboveItsInput() {
+        server.on("POST", "/api/mentoring/threads/th1/messages") { 403 to """{"error":"This chat is closed."}""" }
+        entry("Mentoring").performClick()
+        settle()
+        compose.onNodeWithText("Seeker 4F2A").performClick()
+        settle()
+        composer().performTextInput("Hello")
+        compose.onNode(hasContentDescription("Send")).performClick()
+        settle()
+        val message = compose.onNodeWithText("This chat is closed.", substring = true).getUnclippedBoundsInRoot()
+        assertTrue("it covers the input", message.bottom <= composer().top())
+        draw("chat-message")
+    }
+
+    @Test
     @Config(qualifiers = "w1280dp-h800dp-mdpi")
     fun desktopHasTheSidebar() {
         // Names one below the other on the left, the community's name above them

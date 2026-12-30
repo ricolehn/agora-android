@@ -69,7 +69,7 @@ import org.agora.app.ui.components.SecondaryButton
 import org.agora.app.ui.components.SheetActions
 import org.agora.app.ui.components.SheetFileRow
 import org.agora.app.ui.components.SheetToggleRow
-import org.agora.app.ui.components.readPickedFile
+import org.agora.app.ui.components.readReceipt
 import org.agora.app.ui.components.rememberActionRunner
 import org.agora.app.ui.components.rememberSheetController
 import org.agora.app.ui.components.todayIso
@@ -171,7 +171,7 @@ fun FinanceEntrySheet(kind: String, onDismiss: () -> Unit, onSaved: () -> Unit) 
     val receipts = remember { mutableStateListOf<PickedFile>() }
     val savedMsg = stringResource(if (isExpense) R.string.toast_expense_saved else R.string.toast_donation_saved)
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(5)) { uris ->
-        scope.launch { uris.forEach { uri -> readPickedFile(context, uri)?.let { receipts += it } } }
+        scope.launch { uris.forEach { uri -> readReceipt(context, uri)?.let { receipts += it } } }
     }
     val value = parseTypedAmount(amount)
     // An expense keeps at most 20 receipts through API v2
@@ -243,7 +243,7 @@ internal fun EditBookingSheet(tx: Transaction, person: Person?, onDismiss: () ->
     val newReceipts = remember { mutableStateListOf<PickedFile>() }
     var confirmDelete by remember { mutableStateOf(false) }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(5)) { uris ->
-        scope.launch { uris.forEach { uri -> readPickedFile(context, uri)?.let { newReceipts += it } } }
+        scope.launch { uris.forEach { uri -> readReceipt(context, uri)?.let { newReceipts += it } } }
     }
     val (icon, tint) = txTypeStyle(tx)
     val updatedMsg = stringResource(when (tx.type) { "don" -> R.string.toast_donation_updated; "exp" -> R.string.toast_expense_updated; else -> R.string.toast_payment_updated })

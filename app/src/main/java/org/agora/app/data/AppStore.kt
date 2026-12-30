@@ -56,7 +56,8 @@ data class AppData(
     val mentorProfile: MyMentorProfile = MyMentorProfile(),
     val eventSettings: EventSettings = EventSettings(),
     val groups: List<Group> = emptyList(),
-    val aiEnabled: Boolean = false,
+    /** The AI assistant of the server: whether it is on and what it can do. */
+    val ai: AiStatus = AiStatus(),
     /** Who has a profile picture, with its version; null: the server does not say (before 3.3), ask for everyone. */
     val pictureVersions: Map<String, Long>? = null,
     /** Media library (Extras) of the server, 3.3 BA SING SE; off on older servers. */
@@ -237,7 +238,7 @@ class AppStore(
                 val mentorProfile = async { repo.myMentorProfile() }
                 val eventSettings = async { repo.eventSettings() }
                 val groups = async { repo.groups() }
-                val ai = async { if (user.accessesAi) repo.aiEnabled() else false }
+                val ai = async { if (user.accessesAi) loadAi(old.ai) else AiStatus() }
                 val pictures = async { runCatching { repo.pictureVersions() }.getOrElse { old.pictureVersions } }
                 val media = async { runCatching { repo.mediaStatus() }.getOrElse { old.media } }
                 val ownPerson = person.await()
@@ -256,7 +257,7 @@ class AppStore(
                     mentorProfile = mentorProfile.await(),
                     eventSettings = eventSettings.await(),
                     groups = groups.await(),
-                    aiEnabled = ai.await(),
+                    ai = ai.await(),
                     pictureVersions = pictures.await(),
                     media = media.await(),
                     error = lastError.also { lastError = null }
@@ -268,6 +269,16 @@ class AppStore(
     }
 
     @Volatile private var lastError: String? = null
+
+    // Without an answer it stays as it was: a chat that is open would lose its conversation and files for a moment
+    private suspend fun loadAi(old: AiStatus): AiStatus =
+        runCatching { repo.aiStatus() }.getOrElse { if (it is ApiException && it.status in 400..499) AiStatus() else old }
+
+    /** Asks anew what the AI assistant can do: a model may turn out not to read pictures only when it is sent one. */
+    suspend fun refreshAi() {
+        val ai = loadAi(_data.value.ai)
+        _data.update { it.copy(ai = ai) }
+    }
 
     /**
      * Only the areas a live update named: event data, the mentoring threads and / or whether the media library is

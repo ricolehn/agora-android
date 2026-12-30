@@ -5,6 +5,8 @@ import androidx.test.core.app.ApplicationProvider
 import org.robolectric.RobolectricTestRunner
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
+import org.agora.app.data.AiFileLimits
+import org.agora.app.data.AiStatus
 import org.agora.app.data.AppData
 import org.agora.app.data.local.DataCache
 import org.agora.app.data.model.AgoraEvent
@@ -30,7 +32,7 @@ class DataCacheTest {
             fees = FeeSettings(mapOf("vollverdiener" to 12.5)),
             events = listOf(AgoraEvent(id = "e1", title = "Sommerfest", date = "2026-10-17", endDate = "2026-10-19")),
             threads = listOf(MentoringThread(id = "t1", unreadCount = 2)),
-            aiEnabled = true
+            ai = AiStatus(enabled = true, conversations = true, files = AiFileLimits(images = true))
         )
         cache.save("https://a.example", "u1", data)
         assertEquals(data, cache.load("https://a.example", "u1"))

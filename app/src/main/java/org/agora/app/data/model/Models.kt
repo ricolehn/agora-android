@@ -513,11 +513,3 @@ data class FcmClientConfig(
 
 @Serializable
 data class FcmStatus(val enabled: Boolean = false, val config: FcmClientConfig? = null)
-
-// ---------- AI ----------
-
-@Serializable
-data class AiStatus(val enabled: Boolean = false)
-
-@Serializable
-data class AiMessage(val role: String, val content: String)

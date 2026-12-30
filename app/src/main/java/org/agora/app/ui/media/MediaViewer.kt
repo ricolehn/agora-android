@@ -112,6 +112,7 @@ import org.agora.app.data.MediaFile
 import org.agora.app.data.mediaFileUrl
 import org.agora.app.data.mediaPreviewUrl
 import org.agora.app.ui.components.LocalContainer
+import java.io.File
 
 private const val MAX_ZOOM = 6f
 private const val DOUBLE_TAP_ZOOM = 2.5f
@@ -277,42 +278,56 @@ fun PictureViewer(pictures: List<MediaFile>, start: Int, onClose: () -> Unit, on
 }
 
 /**
- * The receipts of a booking full screen ([urls], with their file [names]): swipe for the next one, pinch or double tap
- * to zoom, tap to hide the bar. One that is no picture (a PDF) says it cannot be shown here.
+ * The receipts of a booking or the pictures of a question to the AI full screen ([pictures]: their addresses or
+ * requests for Coil, with their file [names]): swipe for the next one, pinch or double tap to zoom, tap to hide the bar.
+ * One that is no picture (a PDF) says it cannot be shown here.
  */
 @Composable
-fun ReceiptViewer(urls: List<String>, names: List<String>, start: Int, onClose: () -> Unit) {
+fun ReceiptViewer(pictures: List<Any>, names: List<String>, start: Int, onClose: () -> Unit) {
     DarkViewer(onClose) {
-        val pager = rememberPagerState(initialPage = start) { urls.size }
+        val pager = rememberPagerState(initialPage = start) { pictures.size }
         val zooms = remember { mutableMapOf<Int, ZoomState>() }
         var bar by remember { mutableStateOf(true) }
         val current = zooms.getOrPut(pager.currentPage) { ZoomState() }
         HorizontalPager(pager, userScrollEnabled = !current.zoomed, beyondViewportPageCount = 1, modifier = Modifier.fillMaxSize()) { index ->
             val zoom = zooms.getOrPut(index) { ZoomState() }
             LaunchedEffect(pager.currentPage) { if (pager.currentPage != index) zoom.reset() }
-            ZoomablePicture(urls[index], names.getOrNull(index).orEmpty(), zoom, onTap = { bar = !bar })
+            ZoomablePicture(pictures[index], names.getOrNull(index).orEmpty(), zoom, onTap = { bar = !bar })
         }
         AnimatedVisibility(bar, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.align(Alignment.TopCenter)) {
-            ViewerBar(names.getOrNull(pager.currentPage).orEmpty(), if (urls.size > 1) "${pager.currentPage + 1} / ${urls.size}" else null, onClose) {}
+            ViewerBar(names.getOrNull(pager.currentPage).orEmpty(), if (pictures.size > 1) "${pager.currentPage + 1} / ${pictures.size}" else null, onClose) {}
         }
     }
 }
 
-/** One picture of [url] to zoom into, with a message when it cannot be shown. */
+/**
+ * One picture to zoom into - [picture]: its address or a request for Coil, null: there is none -, with a message when
+ * it cannot be shown.
+ */
 @Composable
-private fun ZoomablePicture(url: String, name: String, zoom: ZoomState, onTap: () -> Unit) {
+private fun ZoomablePicture(picture: Any?, name: String, zoom: ZoomState, onTap: () -> Unit) {
     val context = LocalContext.current
-    var state by remember(url) { mutableStateOf<AsyncImagePainter.State?>(null) }
+    val request = remember(picture) { picture as? ImageRequest ?: ImageRequest.Builder(context).data(picture).crossfade(true).build() }
+    var state by remember(picture) { mutableStateOf<AsyncImagePainter.State?>(null) }
     Box(Modifier.fillMaxSize().zoomable(zoom, onTap), contentAlignment = Alignment.Center) {
-        if (state is AsyncImagePainter.State.Error) {
+        if (picture == null || state is AsyncImagePainter.State.Error) {
             ViewerMessage(stringResource(R.string.media_no_preview))
             return@Box
         }
         AsyncImage(
-            model = remember(url) { ImageRequest.Builder(context).data(url).crossfade(true).build() },
+            model = request,
             contentDescription = name,
             contentScale = ContentScale.Fit,
             onState = { state = it },
+            modifier = Modifier.fillMaxSize().zoomed(zoom)
+        )
+        // Coil decodes the picture above only as large as the screen (light on memory while swiping), which would be
+        // soft zoomed in. So while zoomed in the same picture lies over it once more at its own size, from the cache
+        // without a second download; over it and never in its place, so the picture stays whatever becomes of this one.
+        if (zoom.zoomed && state is AsyncImagePainter.State.Success) AsyncImage(
+            model = remember(request) { request.newBuilder().size(LARGEST_PREVIEW_SIZE).crossfade(false).build() },
+            contentDescription = null,
+            contentScale = ContentScale.Fit,
             modifier = Modifier.fillMaxSize().zoomed(zoom)
         )
         if (state == null || state is AsyncImagePainter.State.Loading) CircularProgressIndicator(color = Color.White.copy(alpha = 0.8f), strokeWidth = 3.dp)
@@ -324,7 +339,6 @@ private val SHOWN_AS_IS = Regex("^image/(jpeg|png|gif|webp|bmp)$", RegexOption.I
 
 @Composable
 private fun Picture(file: MediaFile, zoom: ZoomState, onTap: () -> Unit) {
-    val context = LocalContext.current
     val repo = LocalContainer.current.repo
     // Nextcloud's largest preview, like its own viewer (asked for more, the server hands out its largest)
     val url = when {
@@ -332,48 +346,28 @@ private fun Picture(file: MediaFile, zoom: ZoomState, onTap: () -> Unit) {
         SHOWN_AS_IS.matches(file.contentType) -> repo.mediaFileUrl(file).toString()
         else -> null
     }
-    var state by remember(url) { mutableStateOf<AsyncImagePainter.State?>(null) }
-    Box(Modifier.fillMaxSize().zoomable(zoom, onTap), contentAlignment = Alignment.Center) {
-        if (url == null || state is AsyncImagePainter.State.Error) {
-            ViewerMessage(stringResource(R.string.media_no_preview))
-            return@Box
-        }
-        AsyncImage(
-            model = remember(url) { ImageRequest.Builder(context).data(url).crossfade(true).build() },
-            contentDescription = file.name,
-            contentScale = ContentScale.Fit,
-            onState = { state = it },
-            modifier = Modifier.fillMaxSize().zoomed(zoom)
-        )
-        // Coil decodes the picture above only as large as the screen (light on memory while swiping), which would be
-        // soft zoomed in. So while zoomed in the same picture lies over it once more at its own size, from the cache
-        // without a second download; over it and never in its place, so the picture stays whatever becomes of this one.
-        if (zoom.zoomed && state is AsyncImagePainter.State.Success) AsyncImage(
-            model = remember(url) { ImageRequest.Builder(context).data(url).size(LARGEST_PREVIEW_SIZE).build() },
-            contentDescription = null,
-            contentScale = ContentScale.Fit,
-            modifier = Modifier.fillMaxSize().zoomed(zoom)
-        )
-        if (state == null || state is AsyncImagePainter.State.Loading) CircularProgressIndicator(color = Color.White.copy(alpha = 0.8f), strokeWidth = 3.dp)
-    }
+    ZoomablePicture(url, file.name, zoom, onTap)
 }
 
 /** One page at a time: PdfRenderer is not made for several threads. */
 private val pdfLock = Mutex()
 
 /**
- * A PDF page by page, right in the app (fetched once to the device, drawn by Android's PdfRenderer as wide as the
- * screen); pinch or double tap to zoom. Protected or broken files are offered to another app.
+ * A PDF page by page, right in the app (fetched once to the device by [load], drawn by Android's PdfRenderer as wide as
+ * the screen); pinch or double tap to zoom. Protected or broken files are offered to another app. [id]: another one when
+ * the file is; [onDownload] null: it is not offered.
  */
 @Composable
-fun PdfViewer(file: MediaFile, vm: MediaViewModel, onClose: () -> Unit, onDownload: () -> Unit, onOpenElsewhere: () -> Unit) {
+fun PdfViewer(
+    id: String, name: String, load: suspend (progress: (done: Long, total: Long) -> Unit) -> File, onClose: () -> Unit, onOpenElsewhere: () -> Unit, onDownload: (() -> Unit)? = null
+) {
     DarkViewer(onClose) {
         var progress by remember { mutableFloatStateOf(-1f) }
         var failed by remember { mutableStateOf(false) }
         var renderer by remember { mutableStateOf<PdfRenderer?>(null) }
-        LaunchedEffect(file.path, file.etag) {
+        LaunchedEffect(id) {
             try {
-                val local = vm.localCopy(file) { done, total -> if (total > 0) progress = done.toFloat() / total }
+                val local = load { done, total -> if (total > 0) progress = done.toFloat() / total }
                 renderer = withContext(Dispatchers.IO) { PdfRenderer(ParcelFileDescriptor.open(local, ParcelFileDescriptor.MODE_READ_ONLY)) }
             } catch (e: CancellationException) {
                 throw e
@@ -412,9 +406,9 @@ fun PdfViewer(file: MediaFile, vm: MediaViewModel, onClose: () -> Unit, onDownlo
         }
         AnimatedVisibility(bar, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.align(Alignment.TopCenter)) {
             val pages = pdf?.pageCount?.let { pluralStringResource(R.plurals.media_pdf_pages, it, it) }
-            ViewerBar(file.name, pages, onClose) {
+            ViewerBar(name, pages, onClose) {
                 IconButton(onClick = onOpenElsewhere) { Icon(Icons.AutoMirrored.Outlined.OpenInNew, stringResource(R.string.media_open_with), tint = Color.White) }
-                IconButton(onClick = onDownload) { Icon(Icons.Outlined.Download, stringResource(R.string.media_download), tint = Color.White) }
+                if (onDownload != null) IconButton(onClick = onDownload) { Icon(Icons.Outlined.Download, stringResource(R.string.media_download), tint = Color.White) }
             }
         }
     }

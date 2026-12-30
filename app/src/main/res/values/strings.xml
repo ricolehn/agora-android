@@ -409,7 +409,7 @@
     <string name="people_pick_title">Choose a member</string>
     <string name="people_pick_text">Their fees, standing orders and history show here.</string>
     <string name="delete_account">Delete account</string>
-    <string name="delete_account_desc">Deletes your login and your personal data: profile, profile picture, registrations, mentoring conversations, open requests and notifications. Booked payments stay with your organisation for bookkeeping reasons. This cannot be undone.</string>
+    <string name="delete_account_desc">Deletes your login and your personal data: profile, profile picture, registrations, mentoring and AI conversations, open requests and notifications. Booked payments stay with your organisation for bookkeeping reasons. This cannot be undone.</string>
     <string name="delete_account_password">Password to confirm</string>
     <string name="delete_account_confirm_btn">Delete</string>
     <string name="delete_account_done">Your account has been deleted.</string>

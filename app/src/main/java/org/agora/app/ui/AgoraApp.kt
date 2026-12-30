@@ -138,6 +138,7 @@ import org.agora.app.ui.components.AgoraHeader
 import org.agora.app.ui.components.AgoraSnackbar
 import org.agora.app.ui.components.BottomNavItem
 import org.agora.app.ui.components.LocalContainer
+import org.agora.app.ui.components.LocalPageSnackbars
 import org.agora.app.ui.components.LocalPictureVersions
 import org.agora.app.ui.components.MorphMenu
 import org.agora.app.ui.components.MorphMenuButton
@@ -314,7 +315,7 @@ private fun MainShell(user: User, appName: String, deepLink: DeepLink?, snackbar
     Scaffold(
         // Above the bottom bar on tabs, like before; beside the sidebar on large screens
         snackbarHost = {
-            SnackbarHost(snackbar, Modifier.padding(start = layout.width, bottom = if (isTopLevel && !large) 80.dp else 0.dp)) { AgoraSnackbar(it) }
+            if (LocalPageSnackbars.current.intValue == 0) SnackbarHost(snackbar, Modifier.padding(start = layout.width, bottom = if (isTopLevel && !large) 80.dp else 0.dp)) { AgoraSnackbar(it) }
         },
         containerColor = MaterialTheme.colorScheme.background
     ) { _ ->
@@ -552,7 +553,7 @@ private fun AgoraNavHost(
         composable("mentoring") { Shared { chrome { padding -> MentoringScreen(user, padding, onOpenThread = openThread) } } }
         composable("extras") { Shared { chrome { padding ->
             val data by LocalContainer.current.store.data.collectAsStateWithLifecycle()
-            HubScreen(hubApps(user.accessesAi && data.aiEnabled, data.media.hasAccess), padding, onOpen = { nav.navigate(it) })
+            HubScreen(hubApps(user.accessesAi && data.ai.enabled, data.media.hasAccess), padding, onOpen = { nav.navigate(it) })
         } } }
         // A page of its own like the songbook and the prayers: it slides in and out like every other page
         composable("ai") { Scaffold(containerColor = MaterialTheme.colorScheme.background) { padding -> AiChatScreen(user, padding, onBack = { nav.popBackStack() }) } }

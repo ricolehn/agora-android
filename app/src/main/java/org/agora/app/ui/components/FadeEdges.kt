@@ -50,6 +50,20 @@ fun Modifier.fadeEdges(grid: LazyGridState): Modifier = fadeEdges(
     }
 )
 
+/** Lets what a [row] hides at its sides fade out there instead of being cut (goes before the horizontalScroll). */
+fun Modifier.fadeSides(row: ScrollState): Modifier =
+    graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }.drawWithContent {
+        drawContent()
+        val fade = 20.dp.toPx()
+        val left = minOf(row.value.toFloat(), fade)
+        val right = if (row.maxValue == Int.MAX_VALUE) 0f else minOf((row.maxValue - row.value).toFloat(), fade)
+        if (left > 0f) drawRect(Brush.horizontalGradient(listOf(Color.Transparent, Color.Black), endX = left), size = Size(left, size.height), blendMode = BlendMode.DstIn)
+        if (right > 0f) drawRect(
+            Brush.horizontalGradient(listOf(Color.Black, Color.Transparent), startX = size.width - right, endX = size.width),
+            topLeft = Offset(size.width - right, 0f), size = Size(right, size.height), blendMode = BlendMode.DstIn
+        )
+    }
+
 /** [above] and [below]: how much is hidden there, in pixels. Close to an end less fades, so nothing pops up or away. */
 private fun Modifier.fadeEdges(above: () -> Int, below: () -> Int): Modifier =
     graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }.drawWithContent {

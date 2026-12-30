@@ -21,6 +21,7 @@ import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl
 import org.agora.app.AppContainer
 import org.agora.app.R
+import org.agora.app.data.LocalCopies
 import org.agora.app.data.MediaDeleteResult
 import org.agora.app.data.MediaFile
 import org.agora.app.data.MediaListing
@@ -33,7 +34,6 @@ import org.agora.app.data.prepareMediaDownload
 import org.agora.app.data.remote.ApiException
 import org.agora.app.data.uploadMedia
 import java.io.File
-import java.security.MessageDigest
 
 /**
  * The open folder: its listing (null until the first answer), or the error shown instead. [manages]: the member sets
@@ -66,7 +66,7 @@ data class MediaNotice(@StringRes val text: Int = 0, val args: List<Any> = empty
  */
 class MediaViewModel(private val c: AppContainer, context: Context) : ViewModel() {
     private val prefs = context.applicationContext.getSharedPreferences("agora_media", Context.MODE_PRIVATE)
-    private val cacheDir = File(context.applicationContext.cacheDir, "media")
+    private val copies = LocalCopies(context, c.api)
 
     private val _page = MutableStateFlow(MediaPage())
     val page = _page.asStateFlow()
@@ -228,24 +228,8 @@ class MediaViewModel(private val c: AppContainer, context: Context) : ViewModel(
      * The file on the device (cache/media), fetched once per version: to open it in another app, to share it or
      * to read a PDF page by page. Older copies of other files are cleared after a day.
      */
-    suspend fun localCopy(file: MediaFile, progress: (Long, Long) -> Unit = { _, _ -> }): File = withContext(Dispatchers.IO) {
-        cacheDir.mkdirs()
-        val now = System.currentTimeMillis()
-        cacheDir.listFiles()?.forEach { if (now - it.lastModified() > DAY_MS) it.deleteRecursively() }
-        val key = MessageDigest.getInstance("SHA-1").digest("${file.path}|${file.etag}".toByteArray()).joinToString("") { "%02x".format(it) }.take(16)
-        val folder = File(cacheDir, key)
-        val target = File(folder, file.name.replace('/', '_').ifBlank { "file" })
-        if (target.exists() && file.size != null && target.length() == file.size) return@withContext target
-        folder.mkdirs()
-        val part = File(folder, ".part")
-        try {
-            part.outputStream().use { c.api.download(c.repo.mediaFileUrl(file, download = true), it, progress) }
-            if (!part.renameTo(target)) throw ApiException(0, "")
-        } finally {
-            part.delete()
-        }
-        target
-    }
+    suspend fun localCopy(file: MediaFile, progress: (Long, Long) -> Unit = { _, _ -> }): File =
+        copies.of("${file.path}|${file.etag}", file.name, file.size, c.repo.mediaFileUrl(file, download = true), progress)
 
     private fun failure(e: Throwable, @StringRes fallback: Int) =
         (e as? ApiException)?.message?.takeIf { it.isNotBlank() && e.status != 0 }?.let { MediaNotice(message = it) } ?: MediaNotice(fallback)
@@ -254,6 +238,5 @@ class MediaViewModel(private val c: AppContainer, context: Context) : ViewModel(
         const val CACHE_SIZE = 40
         /** Marks [MediaPage.error] "nothing to see yet" (not set up, or the base folder is gone). */
         const val UNAVAILABLE = "\u0000unavailable"
-        private const val DAY_MS = 24 * 60 * 60 * 1000L
     }
 }

@@ -36,6 +36,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewmodel.CreationExtras
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
@@ -45,13 +46,17 @@ import org.agora.app.AppContainer
 import org.agora.app.R
 import org.agora.app.data.model.parseTypedAmount
 import org.agora.app.util.Dates
+import org.agora.app.util.Images
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
 
-/** ViewModel factory with access to the app container. */
+/**
+ * ViewModel factory with access to the app container - and to the page's extras: `createSavedStateHandle()` keeps what
+ * has to be there again after the system closed the app.
+ */
 @Composable
-inline fun <reified VM : ViewModel> containerViewModel(key: String? = null, crossinline create: (AppContainer) -> VM): VM {
+inline fun <reified VM : ViewModel> containerViewModel(key: String? = null, crossinline create: CreationExtras.(AppContainer) -> VM): VM {
     val container = LocalContainer.current
     return viewModel(key = key, factory = viewModelFactory { initializer { create(container) } })
 }
@@ -180,6 +185,25 @@ suspend fun readPickedFile(context: Context, uri: Uri): PickedFile? = withContex
         val bytes = resolver.openInputStream(uri)?.use { it.readBytes() } ?: return@runCatching null
         PickedFile(name, mime, bytes)
     }.getOrNull()
+}
+
+/** The pictures every device - and the AI assistant - can read. */
+private val READ_EVERYWHERE = setOf("image/jpeg", "image/png", "image/webp")
+/** A small picture goes to the server as it is. */
+private const val SMALL_PICTURE = 500 * 1024
+/** A photo of a receipt keeps its small print at this many pixels on its longer side (web: app/receipts.ts). */
+private const val RECEIPT_SIDE = 4096
+
+/**
+ * A picked receipt as it goes to the server: a photo as a JPEG of a sensible size - phones store several megabytes, some
+ * in a format that neither browsers nor the AI assistant can read -, a small picture and anything else as it is.
+ */
+suspend fun readReceipt(context: Context, uri: Uri): PickedFile? {
+    val file = readPickedFile(context, uri) ?: return null
+    if (!file.mime.startsWith("image/") || (file.mime in READ_EVERYWHERE && file.bytes.size < SMALL_PICTURE)) return file
+    val jpeg = Images.jpeg(context, uri, RECEIPT_SIDE, quality = 78)
+    return if (jpeg == null || (file.mime in READ_EVERYWHERE && jpeg.size >= file.bytes.size)) file
+    else PickedFile(file.name.substringBeforeLast('.') + ".jpg", "image/jpeg", jpeg)
 }
 
 fun todayIso(): String = LocalDate.now().toString()

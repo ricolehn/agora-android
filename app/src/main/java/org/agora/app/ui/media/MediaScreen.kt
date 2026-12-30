@@ -461,7 +461,10 @@ fun MediaScreen(onBack: () -> Unit) {
                     onShare = { openElsewhere(it, share = true) }
                 )
             }
-            opensAsPdf(file) -> PdfViewer(file, vm, onClose = { viewing = null }, onDownload = { downloadFile(file) }, onOpenElsewhere = { openElsewhere(file) })
+            opensAsPdf(file) -> PdfViewer(
+                "${file.path}|${file.etag}", file.name, load = { vm.localCopy(file, it) },
+                onClose = { viewing = null }, onOpenElsewhere = { openElsewhere(file) }, onDownload = { downloadFile(file) }
+            )
             else -> PlayerViewer(file, vm.fileUrl(file, download = false), onClose = { viewing = null }, onDownload = { downloadFile(file) })
         }
     }

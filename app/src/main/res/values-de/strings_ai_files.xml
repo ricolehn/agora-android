@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ai_attach">Bild oder PDF anhängen</string>
+    <string name="ai_attach_picture">Bild anhängen</string>
+    <string name="ai_attach_pdf">PDF anhängen</string>
+    <string name="ai_attach_camera">Kamera</string>
+    <string name="ai_attach_gallery">Bilder</string>
+    <string name="ai_photo_name">Foto</string>
+    <string name="ai_picture">Bild</string>
+    <string name="ai_file_remove">%1$s entfernen</string>
+    <string name="ai_file_wait">Einen Moment – die Datei ist noch unterwegs.</string>
+    <string name="ai_file_failed">Die Datei konnte nicht angehängt werden.</string>
+    <string name="ai_file_gone">Die Datei konnte nicht geöffnet werden.</string>
+    <string name="ai_file_too_large">„%1$s“ ist zu groß (höchstens %2$s).</string>
+    <string name="ai_files_too_large">Die Dateien sind zusammen zu groß (höchstens %1$s).</string>
+    <string name="ai_files_too_many">Höchstens %1$d Dateien pro Frage.</string>
+    <string name="ai_picture_unreadable">Das Bild „%1$s“ lässt sich nicht öffnen.</string>
+    <string name="ai_no_app">Dafür gibt es auf diesem Gerät keine App.</string>
+    <string name="ai_not_saved">Die Antwort konnte nicht gespeichert werden.</string>
+
+    <string name="ai_conversations">Unterhaltungen</string>
+    <string name="ai_conversations_private">Nur du kannst sie sehen</string>
+    <string name="ai_conversations_empty">Noch keine Unterhaltungen</string>
+    <string name="ai_conversations_empty_desc">Was du mit der KI besprichst, bleibt hier, damit du später weitermachen kannst.</string>
+    <string name="ai_conversations_failed">Die Unterhaltungen konnten nicht geladen werden.</string>
+    <string name="ai_conversation_failed">Die Unterhaltung konnte nicht geöffnet werden.</string>
+    <string name="ai_conversation_not_deleted">Das Löschen hat nicht geklappt. Bitte versuche es noch einmal.</string>
+    <string name="ai_conversation_delete">„%1$s“ löschen</string>
+    <string name="ai_conversation_delete_title">Unterhaltung löschen</string>
+    <string name="ai_conversation_delete_confirm">„%1$s“ mit allen Bildern und Dateien löschen?</string>
+    <string name="ai_conversations_delete_all">Alle löschen</string>
+    <string name="ai_conversations_delete_all_confirm">Alle deine Unterhaltungen mit der KI mit ihren Bildern und Dateien löschen?</string>
+</resources>

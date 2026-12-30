@@ -28,13 +28,16 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -79,14 +82,28 @@ val LocalSnackbar = staticCompositionLocalOf { SnackbarHostState() }
  * closes (null: the caller's own scope).
  */
 val LocalMessageScope = staticCompositionLocalOf<CoroutineScope?> { null }
+/** How many pages on screen show the messages themselves ([PageSnackbar]): the window's own place for them stays empty then. */
+val LocalPageSnackbars = staticCompositionLocalOf { mutableIntStateOf(0) }
 /** Who has a profile picture, with its version ([org.agora.app.data.AppData.pictureVersions]); null: unknown. */
 val LocalPictureVersions = compositionLocalOf<Map<String, Long>?> { null }
 
 @Composable
 fun ProvideAppLocals(container: AppContainer, snackbar: SnackbarHostState, content: @Composable () -> Unit) =
     CompositionLocalProvider(
-        LocalContainer provides container, LocalSnackbar provides snackbar, LocalMessageScope provides rememberCoroutineScope(), content = content
+        LocalContainer provides container, LocalSnackbar provides snackbar, LocalMessageScope provides rememberCoroutineScope(),
+        LocalPageSnackbars provides remember { mutableIntStateOf(0) }, content = content
     )
+
+/** The place for the messages of a page that has an input at its foot: above it, at the window's edge they would lie over it. */
+@Composable
+fun PageSnackbar(modifier: Modifier = Modifier) {
+    val pages = LocalPageSnackbars.current
+    DisposableEffect(pages) {
+        pages.intValue++
+        onDispose { pages.intValue-- }
+    }
+    SnackbarHost(LocalSnackbar.current, modifier) { AgoraSnackbar(it) }
+}
 
 /**
  * The app's own words for what every server answers alike: a server that is starting or upgrading its database, too
